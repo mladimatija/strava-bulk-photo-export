@@ -116,46 +116,44 @@ function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
  * base64 decode. For a 100 MiB video (~4 chunks at 24 MiB each) that
  * roughly halves the effective transport overhead.
  *
- * On completion (or on a mid-drain throw), the explicit
- * `sbpx-release-transfer` lets the SW reclaim its held bytes immediately
- * instead of waiting out the 5-minute TTL.
+ * However the drain ends - done, a failed chunk, a lost worker - the
+ * transfer is released, so the SW reclaims its held bytes at once instead
+ * of waiting out the 5-minute TTL.
  */
 async function materializeBlob(res: FetchSuccess): Promise<Blob> {
 	if (res.inline) {
 		return new Blob([base64ToBytes(res.base64)], { type: res.mimeType });
 	}
+	const readChunk = (offset: number): Promise<ReadChunkResponse | undefined> =>
+		chrome.runtime.sendMessage({ type: 'sbpx-read-chunk', transferId: res.transferId, offset });
 	const parts: Uint8Array<ArrayBuffer>[] = [];
-	// Prime the pipeline with the first request, then on each iteration
-	// dispatch the next request BEFORE decoding the current chunk's bytes.
-	let pending: Promise<ReadChunkResponse | undefined> = chrome.runtime.sendMessage({
-		type: 'sbpx-read-chunk',
-		transferId: res.transferId,
-		offset: 0,
-	});
-	while (true) {
-		const chunk = await pending;
-		if (!chunk) throw new Error('Extension service worker unavailable - try reloading the page.');
-		if (!chunk.ok) throw new Error(chunk.error);
-		// Schedule the next request before paying for the base64 decode. The
-		// SW already knows whether `done` is true (it'll respond with an
-		// error if we ask past the end), and the unused promise is released
-		// silently if `done` lands first; the SW also self-releases on the
-		// final `done: true` so the speculative read isn't a memory issue.
-		if (!chunk.done) {
-			pending = chrome.runtime.sendMessage({
-				type: 'sbpx-read-chunk',
-				transferId: res.transferId,
-				offset: chunk.nextOffset,
-			});
+	try {
+		// Prime the pipeline with the first request, then on each iteration
+		// dispatch the next request BEFORE decoding the current chunk's bytes.
+		let pending = readChunk(0);
+		while (true) {
+			const chunk = await pending;
+			if (!chunk) throw new Error('Extension service worker unavailable - try reloading the page.');
+			if (!chunk.ok) throw new Error(chunk.error);
+			if (!chunk.done) pending = readChunk(chunk.nextOffset);
+			parts.push(base64ToBytes(chunk.base64));
+			if (chunk.done) break;
 		}
-		parts.push(base64ToBytes(chunk.base64));
-		if (chunk.done) break;
+	} finally {
+		// The SW releases a transfer itself when its last chunk is read, so
+		// this matters on the other paths. Fire-and-forget: a failure here
+		// (the worker is gone, and its transfers with it) changes nothing.
+		void releaseTransfer(res.transferId);
 	}
-	// The SW also self-releases when `done: true`, but on any abnormal
-	// path (caller threw mid-loop, etc.) the explicit release keeps SW
-	// memory clean. Fire-and-forget; failures here don't matter to the user.
-	void chrome.runtime.sendMessage({ type: 'sbpx-release-transfer', transferId: res.transferId });
 	return new Blob(parts, { type: res.mimeType });
+}
+
+async function releaseTransfer(transferId: string): Promise<void> {
+	try {
+		await chrome.runtime.sendMessage({ type: 'sbpx-release-transfer', transferId });
+	} catch {
+		/* nothing to release it from */
+	}
 }
 
 /** How long to wait before asking again when the SW's transfer store is full. */
