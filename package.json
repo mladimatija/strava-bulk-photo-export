@@ -19,6 +19,7 @@
 		"prebuild": "node scripts/clean.js && node scripts/build-icons.js && node scripts/build-kofi.js && npm run type-check",
 		"build": "vite build",
 		"icons": "node scripts/build-icons.js",
+		"i18n": "node scripts/build-i18n.js",
 		"kofi": "node scripts/build-kofi.js",
 		"promo": "node scripts/build-promo.js",
 		"package": "npm run build && cd dist && zip -r ../strava-bulk-photo-export.zip .",
