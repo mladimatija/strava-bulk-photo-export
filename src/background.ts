@@ -119,8 +119,6 @@ interface ReleaseSuccess {
 interface FetchFailure {
 	ok: false;
 	error: string;
-	/** The transfer store is full: nothing is wrong with the request, ask again shortly. */
-	busy?: true;
 }
 type ResponseEnvelope = FetchPhotoSuccess | FetchVideoSuccess | ReadChunkSuccess | ReleaseSuccess | FetchFailure;
 
@@ -219,43 +217,67 @@ function getChunkSize(): number {
 	return typeof o === 'number' && o > 0 ? o : DEFAULT_CHUNK_SIZE;
 }
 
-/** Said when the store is full; the content script waits and asks again. */
-const BUSY: FetchFailure = {
+/** Said when the store stayed full for the whole wait. */
+const NO_ROOM: FetchFailure = {
 	ok: false,
-	busy: true,
-	error: 'Too many concurrent large downloads. Wait for active downloads to finish, then try again.',
+	error: 'Too many large downloads at once (other Strava tabs?). Wait for them to finish, then try again.',
 };
+
+/** How long a fetched payload waits for room in the store, and how often it looks. */
+const ROOM_WAIT_MS = 60_000;
+const ROOM_POLL_MS = 500;
+
+/**
+ * Hold `bytes` for the content script to drain, waiting for room if the
+ * store is full of other downloads' payloads (another tab's, usually).
+ * The wait happens here, with the bytes in hand: answering "busy" and having
+ * the content script ask again would download the whole file once more per
+ * attempt. Null if there is still no room after a minute.
+ */
+async function stashWhenRoom(bytes: Uint8Array, signal: AbortSignal): Promise<string | null> {
+	const deadline = Date.now() + ROOM_WAIT_MS;
+	for (;;) {
+		const transferId = TRANSFERS.stash(bytes);
+		if (transferId !== null) {
+			scheduleTransferGc();
+			return transferId;
+		}
+		if (Date.now() >= deadline) return null;
+		await sleep(ROOM_POLL_MS, signal);
+		signal.throwIfAborted();
+	}
+}
 
 /**
  * Build the right response envelope for a finished fetch. Inline if the
  * bytes fit in one message; otherwise stash them under a new transferId
  * for the content script to drain in chunks.
  */
-function buildPhotoResponse(
+async function buildPhotoResponse(
 	bytes: Uint8Array,
 	mimeType: string,
 	fetchedUrl: string,
-): FetchPhotoInlineSuccess | FetchPhotoChunkedSuccess | FetchFailure {
+	signal: AbortSignal,
+): Promise<FetchPhotoInlineSuccess | FetchPhotoChunkedSuccess | FetchFailure> {
 	if (bytes.length <= getChunkSize()) {
 		return { ok: true, kind: 'photo', inline: true, base64: bytesToBase64(bytes), mimeType, fetchedUrl };
 	}
-	const transferId = TRANSFERS.stash(bytes);
-	if (transferId === null) return BUSY;
-	scheduleTransferGc();
+	const transferId = await stashWhenRoom(bytes, signal);
+	if (transferId === null) return NO_ROOM;
 	return { ok: true, kind: 'photo', inline: false, transferId, totalBytes: bytes.length, mimeType, fetchedUrl };
 }
 
-function buildVideoResponse(
+async function buildVideoResponse(
 	bytes: Uint8Array,
 	mimeType: string,
 	segmentCount: number,
-): FetchVideoInlineSuccess | FetchVideoChunkedSuccess | FetchFailure {
+	signal: AbortSignal,
+): Promise<FetchVideoInlineSuccess | FetchVideoChunkedSuccess | FetchFailure> {
 	if (bytes.length <= getChunkSize()) {
 		return { ok: true, kind: 'video', inline: true, base64: bytesToBase64(bytes), mimeType, segmentCount };
 	}
-	const transferId = TRANSFERS.stash(bytes);
-	if (transferId === null) return BUSY;
-	scheduleTransferGc();
+	const transferId = await stashWhenRoom(bytes, signal);
+	if (transferId === null) return NO_ROOM;
 	return { ok: true, kind: 'video', inline: false, transferId, totalBytes: bytes.length, mimeType, segmentCount };
 }
 
@@ -349,7 +371,7 @@ async function handlePhotoFetch(req: FetchPhotoRequest, signal: AbortSignal): Pr
 			if (req.metadata && isJpeg(bytes.subarray(0, 3))) {
 				bytes = injectExif(bytes, req.metadata);
 			}
-			return buildPhotoResponse(bytes, mimeType, url);
+			return await buildPhotoResponse(bytes, mimeType, url, signal);
 		} catch (e) {
 			// Cancelled: the next candidate isn't wanted either.
 			if (signal.aborted) throw e;
@@ -373,7 +395,7 @@ function guessMimeFromBytes(firstBytes: Uint8Array): string | null {
 
 async function handleVideoFetch(req: FetchVideoRequest, signal: AbortSignal): Promise<ResponseEnvelope> {
 	const { bytes, segmentCount } = await fetchHls(req.masterUrl, signal);
-	return buildVideoResponse(bytes, 'video/mp2t', segmentCount);
+	return await buildVideoResponse(bytes, 'video/mp2t', segmentCount, signal);
 }
 
 /**

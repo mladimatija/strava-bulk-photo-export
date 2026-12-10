@@ -128,7 +128,7 @@ interface ReadChunkSuccess {
 	nextOffset: number;
 }
 type FetchSuccess = FetchInlineSuccess | FetchChunkedSuccess;
-type FetchResponse = FetchSuccess | { ok: false; error: string; busy?: true };
+type FetchResponse = FetchSuccess | { ok: false; error: string };
 type ReadChunkResponse = ReadChunkSuccess | { ok: false; error: string };
 
 /** Decode a base64 string to a Uint8Array, the inverse of bytesToBase64 in the SW. */
@@ -183,26 +183,13 @@ function releaseTransfer(transferId: string): Promise<void> {
 	return sendQuietly({ type: 'sbpx-release-transfer', transferId });
 }
 
-/** How long to wait before asking again when the SW's transfer store is full. */
-const BUSY_RETRY_MS = 2000;
-/** How many times to ask again (a minute in all) before reporting the item as failed. */
-const MAX_BUSY_RETRIES = 30;
-
-/**
- * Ask the SW for a photo or video and return the file's bytes. Throws on
- * failure. "Busy" isn't one: the SW holds large payloads for other downloads
- * (another tab's, usually) and has no room for this one yet, so we wait and
- * ask again.
- */
+/** Ask the SW for a photo or video and return the file's bytes. Throws on failure. */
 async function fetchViaWorker(message: object, signal?: AbortSignal): Promise<Uint8Array[]> {
-	for (let attempt = 0; ; attempt++) {
-		signal?.throwIfAborted();
-		const res = await askWorker(message, signal);
-		if (!res) throw new Error('Extension service worker unavailable - try reloading the page.');
-		if (res.ok) return await materialize(res);
-		if (!res.busy || attempt >= MAX_BUSY_RETRIES) throw new Error(res.error);
-		await sleep(BUSY_RETRY_MS, signal);
-	}
+	signal?.throwIfAborted();
+	const res = await askWorker(message, signal);
+	if (!res) throw new Error('Extension service worker unavailable - try reloading the page.');
+	if (!res.ok) throw new Error(res.error);
+	return await materialize(res);
 }
 
 /**

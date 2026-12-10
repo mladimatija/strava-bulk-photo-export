@@ -47,3 +47,13 @@ void test('transfers nobody reads expire; reading keeps one alive', () => {
 	assert.equal(store.read(idle, 0, 4), null);
 	assert.ok(store.read(read, 4, 4));
 });
+
+void test('an expired transfer does not keep a new one out', () => {
+	let now = 0;
+	const store = new TransferStore(100, 1000, () => now);
+	store.stash(bytes(80));
+	assert.equal(store.stash(bytes(80)), null);
+	now = 1500;
+	assert.ok(store.stash(bytes(80)));
+	assert.equal(store.heldBytes(), 80);
+});

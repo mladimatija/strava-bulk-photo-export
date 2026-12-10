@@ -58,10 +58,11 @@ export class TransferStore {
 	/**
 	 * Hold `bytes` and return the id to read them back with, or null when
 	 * other transfers are held and this one would take the store over its
-	 * limit - the caller should say "busy", and the asker try again once
-	 * those have drained.
+	 * limit - the caller waits and tries again once those have drained.
 	 */
 	stash(bytes: Uint8Array): string | null {
+		// Expired transfers don't count: their tab is gone.
+		this.prune();
 		if (this.held.size > 0 && this.heldBytes() + bytes.length > this.maxBytes) return null;
 		// `crypto.randomUUID()` is available in the MV3 service-worker context
 		// (secure-origin extension page). 122 bits of entropy makes the id
