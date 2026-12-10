@@ -4,6 +4,8 @@ All notable changes will be documented here. Format loosely follows [Keep a Chan
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-10
+
 ### Added
 
 - **Rate limits are waited out.** Discovery asks Strava for each selected activity's page, and a page answered with HTTP 429 used to count as an activity without photos. A 429 now pauses the run's page requests for Strava's `Retry-After` (else 5 s, 10 s, 20 s), shows "Strava is limiting requests - retrying in N s…" and retries up to three times; **Cancel** ends the wait. An activity still throttled after that is counted as skipped ("Saved 12, skipped 1 (HTTP 429)") rather than passed over. The service worker's CDN retry honours `Retry-After` too.
@@ -93,5 +95,6 @@ Initial public release.
 - The background service worker performs all CDN fetches, EXIF injection, and HLS muxing. Content scripts orchestrate UI and progress.
 - Built with TypeScript 6, Vite 8 (Rolldown), and the `@crxjs/vite-plugin`. Runtime deps: `jszip`, `piexifjs`.
 
+[1.1.0]: https://github.com/mladimatija/strava-bulk-photo-export/releases/tag/v1.1.0
 [1.0.1]: https://github.com/mladimatija/strava-bulk-photo-export/releases/tag/v1.0.1
 [1.0.0]: https://github.com/mladimatija/strava-bulk-photo-export/releases/tag/v1.0.0
