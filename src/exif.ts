@@ -106,11 +106,21 @@ export function formatExifDate(iso: string): string | null {
 	return `${m[1]}:${m[2]}:${m[3]} ${m[4]}:${m[5]}:${m[6]}`;
 }
 
+/** One IFD of an EXIF block: tag number → value. */
+type Ifd = Record<number, unknown>;
+
 /**
- * Inject GPS + caption + software/description EXIF into a JPEG. Returns
- * the rewritten bytes on success, or the original bytes if anything goes
- * wrong - we'd rather ship a photo without metadata than lose the photo
- * entirely.
+ * Add GPS, caption (or activity name) and capture date to a JPEG's EXIF.
+ * Returns the rewritten bytes on success, or the original bytes if anything
+ * goes wrong - we'd rather ship a photo without our metadata than lose the
+ * photo, or the metadata it came with.
+ *
+ * What the file already carries is kept: its EXIF is read first and ours is
+ * merged into it, so the camera's orientation, make and settings survive.
+ * Where both have a value, the camera's capture time and position win (they
+ * are the photo's own; ours are Strava's upload time or the activity start,
+ * and Strava's position for the photo), and our description wins (the
+ * caption is the user's; a camera's is boilerplate).
  *
  * piexifjs operates on binary strings (one JS char per byte). We translate
  * to/from `Uint8Array` at the seam, and text goes in as UTF-8 bytes
@@ -118,8 +128,12 @@ export function formatExifDate(iso: string): string | null {
  */
 export function injectExif(jpegBytes: Uint8Array<ArrayBuffer>, m: PhotoMetadata): Uint8Array<ArrayBuffer> {
 	try {
-		const zeroth: Record<number, unknown> = {};
-		zeroth[piexif.ImageIFD.Software] = 'Strava Bulk Photo Export';
+		const jpegBinary = bytesToBinaryString(jpegBytes);
+		// Empty IFDs when the file has no EXIF.
+		const exif = piexif.load(jpegBinary) as ExifObject & Record<string, Ifd | string | null | undefined>;
+		const ifd = (name: '0th' | 'Exif' | 'GPS'): Ifd => (exif[name] ??= {});
+		let added = false;
+
 		// Caption goes into ImageDescription (broadly compatible). If we
 		// have an activity name AND a caption, prefer the caption since
 		// it's user-authored; otherwise fall back to the activity name.
@@ -129,10 +143,9 @@ export function injectExif(jpegBytes: Uint8Array<ArrayBuffer>, m: PhotoMetadata)
 		const activityNameTrimmed = m.activityName?.trim() ?? '';
 		const description = captionTrimmed !== '' ? captionTrimmed : activityNameTrimmed;
 		if (description !== '') {
-			zeroth[piexif.ImageIFD.ImageDescription] = exifText(description);
+			ifd('0th')[piexif.ImageIFD.ImageDescription] = exifText(description);
+			added = true;
 		}
-
-		const exifObj: ExifObject = { '0th': zeroth };
 
 		// DateTime / DateTimeOriginal / DateTimeDigitized are all in the
 		// EXIF format `YYYY:MM:DD HH:MM:SS` (note colons in date, not
@@ -142,34 +155,36 @@ export function injectExif(jpegBytes: Uint8Array<ArrayBuffer>, m: PhotoMetadata)
 		// drive the photo timeline, so writing them gets activity photos
 		// sorting by activity date instead of export date.
 		const exifDate = m.dateTimeOriginal ? formatExifDate(m.dateTimeOriginal) : null;
-		if (exifDate) {
-			zeroth[piexif.ImageIFD.DateTime] = exifDate;
-			exifObj.Exif = {
-				[piexif.ExifIFD.DateTimeOriginal]: exifDate,
-				[piexif.ExifIFD.DateTimeDigitized]: exifDate,
-			};
+		if (exifDate && ifd('Exif')[piexif.ExifIFD.DateTimeOriginal] === undefined) {
+			ifd('Exif')[piexif.ExifIFD.DateTimeOriginal] = exifDate;
+			ifd('Exif')[piexif.ExifIFD.DateTimeDigitized] ??= exifDate;
+			ifd('0th')[piexif.ImageIFD.DateTime] ??= exifDate;
+			added = true;
 		}
 
-		// Only build a GPS IFD if we actually have coords. Passing piexifjs
-		// an empty GPS object produces a malformed EXIF block on some inputs.
-		if (typeof m.lat === 'number' && typeof m.lng === 'number' && Number.isFinite(m.lat) && Number.isFinite(m.lng)) {
-			const gps: Record<number, unknown> = {};
-			gps[piexif.GPSIFD.GPSLatitudeRef] = m.lat >= 0 ? 'N' : 'S';
-			gps[piexif.GPSIFD.GPSLatitude] = piexif.GPSHelper.degToDmsRational(Math.abs(m.lat));
-			gps[piexif.GPSIFD.GPSLongitudeRef] = m.lng >= 0 ? 'E' : 'W';
-			gps[piexif.GPSIFD.GPSLongitude] = piexif.GPSHelper.degToDmsRational(Math.abs(m.lng));
-			exifObj.GPS = gps;
+		const hasCoords =
+			typeof m.lat === 'number' && typeof m.lng === 'number' && Number.isFinite(m.lat) && Number.isFinite(m.lng);
+		if (hasCoords && ifd('GPS')[piexif.GPSIFD.GPSLatitude] === undefined) {
+			const gps = ifd('GPS');
+			gps[piexif.GPSIFD.GPSLatitudeRef] = m.lat! >= 0 ? 'N' : 'S';
+			gps[piexif.GPSIFD.GPSLatitude] = piexif.GPSHelper.degToDmsRational(Math.abs(m.lat!));
+			gps[piexif.GPSIFD.GPSLongitudeRef] = m.lng! >= 0 ? 'E' : 'W';
+			gps[piexif.GPSIFD.GPSLongitude] = piexif.GPSHelper.degToDmsRational(Math.abs(m.lng!));
+			added = true;
 		}
 
-		// Nothing useful to write? Don't bother round-tripping the bytes
-		if (Object.keys(zeroth).length === 1 && !exifObj.GPS && !exifObj.Exif) {
-			// Only the `Software` tag, which isn't worth a re-encode by itself.
-			return jpegBytes;
+		// Nothing of ours to write? Don't bother round-tripping the bytes.
+		if (!added) return jpegBytes;
+		ifd('0th')[piexif.ImageIFD.Software] ??= 'Strava Bulk Photo Export';
+
+		// Passing piexifjs an empty IFD produces a malformed EXIF block on
+		// some inputs, so the ones with nothing in them are left out.
+		for (const name of ['Exif', 'GPS', 'Interop', '1st']) {
+			const entries = exif[name];
+			if (typeof entries === 'object' && entries !== null && Object.keys(entries).length === 0) delete exif[name];
 		}
 
-		const exifBinary = piexif.dump(exifObj);
-		const jpegBinary = bytesToBinaryString(jpegBytes);
-		const newJpegBinary = piexif.insert(exifBinary, jpegBinary);
+		const newJpegBinary = piexif.insert(piexif.dump(exif), jpegBinary);
 		return binaryStringToBytes(newJpegBinary);
 	} catch {
 		return jpegBytes;

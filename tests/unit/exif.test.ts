@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import piexif from 'piexifjs';
 import { binaryStringToBytes, exifText, formatExifDate, injectExif, isJpeg } from '../../src/exif.ts';
-import { exifString, minimalJpeg, readExif } from './helpers/jpeg.ts';
+import { exifString, minimalJpeg, readExif, withExif } from './helpers/jpeg.ts';
 
 void test('GPS, description and dates are written', () => {
 	const out = injectExif(minimalJpeg(), {
@@ -47,6 +47,42 @@ void test('a long description is cut between characters, within the byte limit',
 void test('a string with a char above 0xff is not a binary string', () => {
 	assert.throws(() => binaryStringToBytes('a\u010d'));
 	assert.deepEqual([...binaryStringToBytes('a\u00ff')], [0x61, 0xff]);
+});
+
+void test('EXIF the file already has is kept', () => {
+	const fromCamera = withExif(minimalJpeg(), {
+		'0th': {
+			[piexif.ImageIFD.Make]: 'Canon',
+			[piexif.ImageIFD.Orientation]: 6,
+			[piexif.ImageIFD.ImageDescription]: 'OLYMPUS DIGITAL CAMERA',
+		},
+		Exif: { [piexif.ExifIFD.DateTimeOriginal]: '2024:05:14 09:59:58', [piexif.ExifIFD.FNumber]: [28, 10] },
+	});
+	const exif = readExif(
+		injectExif(fromCamera, { lat: 45.8, lng: 15.97, caption: 'Sljeme', dateTimeOriginal: '2024-05-14T10:30:00' }),
+	);
+	assert.equal(exif['0th']![piexif.ImageIFD.Make], 'Canon');
+	assert.equal(exif['0th']![piexif.ImageIFD.Orientation], 6);
+	assert.deepEqual(exif.Exif![piexif.ExifIFD.FNumber], [28, 10]);
+	// The camera's capture time stays; the caption and the position are ours.
+	assert.equal(exif.Exif![piexif.ExifIFD.DateTimeOriginal], '2024:05:14 09:59:58');
+	assert.equal(exif['0th']![piexif.ImageIFD.ImageDescription], 'Sljeme');
+	assert.equal(exif.GPS![piexif.GPSIFD.GPSLatitudeRef], 'N');
+	assert.equal(exif['0th']![piexif.ImageIFD.Software], 'Strava Bulk Photo Export');
+});
+
+void test('a position the file already has is not replaced', () => {
+	const located = withExif(minimalJpeg(), {
+		GPS: {
+			[piexif.GPSIFD.GPSLatitudeRef]: 'S',
+			[piexif.GPSIFD.GPSLatitude]: piexif.GPSHelper.degToDmsRational(33.8688),
+			[piexif.GPSIFD.GPSLongitudeRef]: 'E',
+			[piexif.GPSIFD.GPSLongitude]: piexif.GPSHelper.degToDmsRational(151.2093),
+		},
+	});
+	assert.equal(injectExif(located, { lat: 45.8, lng: 15.97 }), located);
+	const exif = readExif(injectExif(located, { lat: 45.8, lng: 15.97, caption: 'x' }));
+	assert.equal(exif.GPS![piexif.GPSIFD.GPSLatitudeRef], 'S');
 });
 
 void test('with nothing to write, the bytes come back untouched', () => {
