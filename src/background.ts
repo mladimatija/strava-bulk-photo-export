@@ -30,28 +30,8 @@
 // script polls with `sbpx-read-chunk` to stream the bytes back in pieces.
 // See {@link TRANSFERS} below.
 
-import piexif from 'piexifjs';
-
-// piexifjs ships types via `@types/piexifjs`, but the `ExifDict` interface is
-// nested under a `Piexif` namespace that can't be named directly with a
-// `verbatimModuleSyntax`-friendly named import (`export = Piexif` style).
-// Reaching for it via `Parameters<typeof piexif.dump>[0]` gives us the exact
-// same type back without dragging in a second import form.
-type ExifObject = Parameters<typeof piexif.dump>[0];
-
-interface PhotoMetadata {
-	lat?: number;
-	lng?: number;
-	caption?: string;
-	activityName?: string;
-	/**
-	 * ISO 8601 timestamp written into EXIF DateTimeOriginal +
-	 * DateTimeDigitized + 0th.DateTime. Per-photo created_at when Strava
-	 * exposes it; activity start time otherwise. See photo-downloader.ts
-	 * for the priority chain.
-	 */
-	dateTimeOriginal?: string;
-}
+import { injectExif, isJpeg, type PhotoMetadata } from './exif.ts';
+import { parseM3u8 } from './hls.ts';
 
 interface FetchPhotoRequest {
 	type: 'sbpx-fetch-photo';
@@ -398,10 +378,6 @@ async function handlePhotoFetch(req: FetchPhotoRequest): Promise<ResponseEnvelop
 	return { ok: false, error: lastError };
 }
 
-function isJpeg(firstBytes: Uint8Array): boolean {
-	return firstBytes[0] === 0xff && firstBytes[1] === 0xd8 && firstBytes[2] === 0xff;
-}
-
 function guessMimeFromBytes(firstBytes: Uint8Array): string | null {
 	if (isJpeg(firstBytes)) return 'image/jpeg';
 	if (firstBytes[0] === 0x89 && firstBytes[1] === 0x50 && firstBytes[2] === 0x4e && firstBytes[3] === 0x47)
@@ -412,179 +388,11 @@ function guessMimeFromBytes(firstBytes: Uint8Array): string | null {
 	return null;
 }
 
-// ---------- EXIF injection ----------
-
-/**
- * Encode a Uint8Array as a "binary string" - one JS char per byte, every
- * char in 0x00-0xff. piexifjs operates on this representation internally.
- * Chunked so `String.fromCharCode(...big)` doesn't blow Chrome's argument-
- * count limit on multi-megabyte payloads.
- *
- * Memory note: this allocates a parts array of ~N/32k strings + the joined
- * full-length string + piexifjs's own copy, peaking at roughly 3x the input
- * size in transient memory. Acceptable for 4-8 MiB Strava JPEGs (24 MiB
- * peak); don't naively raise the inline chunk threshold without measuring
- * SW memory under load.
- */
-function bytesToBinaryString(bytes: Uint8Array): string {
-	const chunkSize = 0x8000;
-	const parts: string[] = [];
-	for (let i = 0; i < bytes.length; i += chunkSize) {
-		parts.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
-	}
-	return parts.join('');
-}
-
-/**
- * Reverse of {@link bytesToBinaryString}. piexifjs's output is a "binary
- * string" where each char *should* be 0x00-0xff, but in some Chrome SW
- * contexts an occasional code point lands above 0xff (UTF-16 quirk in
- * piexif's internal string concat path). We truncate to the low byte
- * via `& 0xff`, matching Node's `Buffer.from(s, 'binary')` semantics -
- * the original code threw here instead, but every observed high char
- * has had the correct byte value in its low half, so throwing was
- * losing valid EXIF writes to false alarms.
- */
-function binaryStringToBytes(s: string): Uint8Array<ArrayBuffer> {
-	const out = new Uint8Array(s.length);
-	for (let i = 0; i < s.length; i++) {
-		out[i] = s.charCodeAt(i) & 0xff;
-	}
-	return out;
-}
-
-/**
- * Convert an ISO 8601 timestamp to the EXIF DateTime string format
- * (`YYYY:MM:DD HH:MM:SS`). Accepts inputs with or without trailing `Z` /
- * timezone offset; the offset is dropped (EXIF has no TZ field). Returns
- * null if the input doesn't match the ISO date+time shape - the caller
- * skips the EXIF write in that case rather than emitting garbage.
- */
-function formatExifDate(iso: string): string | null {
-	const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(iso);
-	if (!m) return null;
-	return `${m[1]}:${m[2]}:${m[3]} ${m[4]}:${m[5]}:${m[6]}`;
-}
-
-/**
- * Inject GPS + caption + software/description EXIF into a JPEG. Returns
- * the rewritten bytes on success, or the original bytes if anything goes
- * wrong - we'd rather ship a photo without metadata than lose the photo
- * entirely.
- *
- * piexifjs operates on binary strings (one JS char per byte). We translate
- * to/from `Uint8Array` at the seam; the throw inside
- * {@link binaryStringToBytes} catches any piexifjs output with multibyte
- * chars and the surrounding try/catch falls back to the original bytes.
- */
-function injectExif(jpegBytes: Uint8Array<ArrayBuffer>, m: PhotoMetadata): Uint8Array<ArrayBuffer> {
-	try {
-		const zeroth: Record<number, unknown> = {};
-		zeroth[piexif.ImageIFD.Software] = 'Strava Bulk Photo Export';
-		// Caption goes into ImageDescription (broadly compatible). If we
-		// have an activity name AND a caption, prefer the caption since
-		// it's user-authored; otherwise fall back to the activity name.
-		// We need explicit emptiness checks (not `??`) because trimmed
-		// strings can be `''`, which is falsy but not nullish.
-		const captionTrimmed = m.caption?.trim() ?? '';
-		const activityNameTrimmed = m.activityName?.trim() ?? '';
-		const description = captionTrimmed !== '' ? captionTrimmed : activityNameTrimmed;
-		if (description !== '') {
-			// Cap to ~1 KB so an unusually long Strava caption (the field
-			// allows up to 2000 chars) can't produce an oversized
-			// ImageDescription EXIF tag that some downstream parsers handle
-			// poorly. ASCII captions truncate cleanly at the char boundary;
-			// the value isn't load-bearing for any downstream consumer.
-			zeroth[piexif.ImageIFD.ImageDescription] =
-				description.length > 1024 ? `${description.slice(0, 1021)}...` : description;
-		}
-
-		const exifObj: ExifObject = { '0th': zeroth };
-
-		// DateTime / DateTimeOriginal / DateTimeDigitized are all in the
-		// EXIF format `YYYY:MM:DD HH:MM:SS` (note colons in date, not
-		// hyphens). EXIF has no timezone field, so the format encodes
-		// "local clock time" - we strip any TZ suffix Strava put on the
-		// ISO string. Apple Photos / Lightroom both use these tags to
-		// drive the photo timeline, so writing them gets activity photos
-		// sorting by activity date instead of export date.
-		const exifDate = m.dateTimeOriginal ? formatExifDate(m.dateTimeOriginal) : null;
-		if (exifDate) {
-			zeroth[piexif.ImageIFD.DateTime] = exifDate;
-			exifObj.Exif = {
-				[piexif.ExifIFD.DateTimeOriginal]: exifDate,
-				[piexif.ExifIFD.DateTimeDigitized]: exifDate,
-			};
-		}
-
-		// Only build a GPS IFD if we actually have coords. Passing piexifjs
-		// an empty GPS object produces a malformed EXIF block on some inputs.
-		if (typeof m.lat === 'number' && typeof m.lng === 'number' && Number.isFinite(m.lat) && Number.isFinite(m.lng)) {
-			const gps: Record<number, unknown> = {};
-			gps[piexif.GPSIFD.GPSLatitudeRef] = m.lat >= 0 ? 'N' : 'S';
-			gps[piexif.GPSIFD.GPSLatitude] = piexif.GPSHelper.degToDmsRational(Math.abs(m.lat));
-			gps[piexif.GPSIFD.GPSLongitudeRef] = m.lng >= 0 ? 'E' : 'W';
-			gps[piexif.GPSIFD.GPSLongitude] = piexif.GPSHelper.degToDmsRational(Math.abs(m.lng));
-			exifObj.GPS = gps;
-		}
-
-		// Nothing useful to write? Don't bother round-tripping the bytes
-		if (Object.keys(zeroth).length === 1 && !exifObj.GPS && !exifObj.Exif) {
-			// Only the `Software` tag, which isn't worth a re-encode by itself.
-			return jpegBytes;
-		}
-
-		const exifBinary = piexif.dump(exifObj);
-		const jpegBinary = bytesToBinaryString(jpegBytes);
-		const newJpegBinary = piexif.insert(exifBinary, jpegBinary);
-		return binaryStringToBytes(newJpegBinary);
-	} catch {
-		return jpegBytes;
-	}
-}
-
 // ---------- HLS video fetch ----------
 
 async function handleVideoFetch(req: FetchVideoRequest): Promise<ResponseEnvelope> {
 	const { bytes, segmentCount } = await fetchHls(req.masterUrl);
 	return buildVideoResponse(bytes, 'video/mp2t', segmentCount);
-}
-
-interface ParsedM3u8 {
-	variants: { url: string; bandwidth: number }[];
-	segments: string[];
-}
-
-/**
- * Parse an `.m3u8` playlist. Returns a list of variant streams (if this
- * is a master playlist) or a list of segment URLs (if this is a media
- * playlist); typically one or the other is populated, not both.
- * Relative URLs are resolved against `baseUrl`.
- */
-function parseM3u8(text: string, baseUrl: string): ParsedM3u8 {
-	const variants: ParsedM3u8['variants'] = [];
-	const segments: string[] = [];
-	const lines = text.split(/\r?\n/);
-	for (let i = 0; i < lines.length; i++) {
-		const line = (lines[i] ?? '').trim();
-		if (!line) continue;
-		if (line.startsWith('#EXT-X-STREAM-INF')) {
-			const bwMatch = /BANDWIDTH=(\d+)/i.exec(line);
-			const target = (lines[i + 1] ?? '').trim();
-			if (target && !target.startsWith('#')) {
-				variants.push({
-					url: new URL(target, baseUrl).href,
-					bandwidth: bwMatch?.[1] ? Number(bwMatch[1]) : 0,
-				});
-			}
-		} else if (line.startsWith('#EXTINF')) {
-			const target = (lines[i + 1] ?? '').trim();
-			if (target && !target.startsWith('#')) {
-				segments.push(new URL(target, baseUrl).href);
-			}
-		}
-	}
-	return { variants, segments };
 }
 
 /**
