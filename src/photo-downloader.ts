@@ -14,12 +14,12 @@
 // also injects EXIF metadata into JPEGs and concatenates HLS .ts segments
 // into a single video file before sending bytes back.
 
-import JSZip from 'jszip';
 import { localDate } from './dates.ts';
 import { dbg, stashLastMedia, stashLastResponse } from './debug.ts';
 import { parseActivityMedia, urlCandidates } from './discovery.ts';
 import { retryDelayMs, sleep } from './retry.ts';
 import { loadFilenameTemplate, loadSavedMediaIds, markMediaIdsSaved } from './storage.ts';
+import { ZipWriter } from './zip.ts';
 import { applyFilenameTemplate, sanitizeFilename, uniquePath } from './zip-paths.ts';
 import type { ActivityRow, BulkResult, DownloadOptions, MediaRef, ProgressCallback } from './types.ts';
 
@@ -131,13 +131,8 @@ type FetchSuccess = FetchInlineSuccess | FetchChunkedSuccess;
 type FetchResponse = FetchSuccess | { ok: false; error: string; busy?: true };
 type ReadChunkResponse = ReadChunkSuccess | { ok: false; error: string };
 
-/**
- * Decode a base64 string to a Uint8Array, the inverse of bytesToBase64 in
- * the SW. Pinned to `Uint8Array<ArrayBuffer>` so the result satisfies
- * `Blob`'s `BufferSource` constraint under TS 6's stricter generics
- * (which exclude `SharedArrayBuffer`-backed views from BlobPart).
- */
-function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+/** Decode a base64 string to a Uint8Array, the inverse of bytesToBase64 in the SW. */
+function base64ToBytes(base64: string): Uint8Array {
 	const binStr = atob(base64);
 	const bytes = new Uint8Array(binStr.length);
 	for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
@@ -145,25 +140,24 @@ function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
 }
 
 /**
- * Materialize a SW response into a Blob.
+ * Turn a SW response into the file's bytes, as the pieces they arrived in
+ * (the zip writer takes them as they are; joining them would copy the file).
  *
- * Inline path: a single base64 decode → Blob. Chunked path: drain the SW
- * in slices, pipelining the next chunk's request before decoding the
- * current one so we never block the SW round-trip on the CPU work of a
- * base64 decode. For a 100 MiB video (~4 chunks at 24 MiB each) that
- * roughly halves the effective transport overhead.
+ * Inline path: a single base64 decode. Chunked path: drain the SW in
+ * slices, pipelining the next chunk's request before decoding the current
+ * one so we never block the SW round-trip on the CPU work of a base64
+ * decode. For a 100 MiB video (~4 chunks at 24 MiB each) that roughly
+ * halves the effective transport overhead.
  *
  * However the drain ends - done, a failed chunk, a lost worker - the
  * transfer is released, so the SW reclaims its held bytes at once instead
  * of waiting out the 5-minute TTL.
  */
-async function materializeBlob(res: FetchSuccess): Promise<Blob> {
-	if (res.inline) {
-		return new Blob([base64ToBytes(res.base64)], { type: res.mimeType });
-	}
+async function materialize(res: FetchSuccess): Promise<Uint8Array[]> {
+	if (res.inline) return [base64ToBytes(res.base64)];
 	const readChunk = (offset: number): Promise<ReadChunkResponse | undefined> =>
 		chrome.runtime.sendMessage({ type: 'sbpx-read-chunk', transferId: res.transferId, offset });
-	const parts: Uint8Array<ArrayBuffer>[] = [];
+	const parts: Uint8Array[] = [];
 	try {
 		// Prime the pipeline with the first request, then on each iteration
 		// dispatch the next request BEFORE decoding the current chunk's bytes.
@@ -182,7 +176,7 @@ async function materializeBlob(res: FetchSuccess): Promise<Blob> {
 		// (the worker is gone, and its transfers with it) changes nothing.
 		void releaseTransfer(res.transferId);
 	}
-	return new Blob(parts, { type: res.mimeType });
+	return parts;
 }
 
 function releaseTransfer(transferId: string): Promise<void> {
@@ -195,17 +189,17 @@ const BUSY_RETRY_MS = 2000;
 const MAX_BUSY_RETRIES = 30;
 
 /**
- * Ask the SW for a photo or video and turn its answer into a Blob. Throws on
+ * Ask the SW for a photo or video and return the file's bytes. Throws on
  * failure. "Busy" isn't one: the SW holds large payloads for other downloads
  * (another tab's, usually) and has no room for this one yet, so we wait and
  * ask again.
  */
-async function fetchViaWorker(message: object, signal?: AbortSignal): Promise<Blob> {
+async function fetchViaWorker(message: object, signal?: AbortSignal): Promise<Uint8Array[]> {
 	for (let attempt = 0; ; attempt++) {
 		signal?.throwIfAborted();
 		const res = await askWorker(message, signal);
 		if (!res) throw new Error('Extension service worker unavailable - try reloading the page.');
-		if (res.ok) return await materializeBlob(res);
+		if (res.ok) return await materialize(res);
 		if (!res.busy || attempt >= MAX_BUSY_RETRIES) throw new Error(res.error);
 		await sleep(BUSY_RETRY_MS, signal);
 	}
@@ -252,21 +246,21 @@ async function sendQuietly(message: object): Promise<void> {
 
 /**
  * Fetch a photo (with URL fallback + EXIF injection) through the SW.
- * Throws on failure; returns the bytes as a Blob.
+ * Throws on failure; returns the file's bytes.
  */
 function fetchPhotoViaWorker(
 	url: string,
 	metadata: { lat?: number; lng?: number; caption?: string; activityName?: string; dateTimeOriginal?: string },
 	signal?: AbortSignal,
-): Promise<Blob> {
+): Promise<Uint8Array[]> {
 	return fetchViaWorker({ type: 'sbpx-fetch-photo', urlCandidates: urlCandidates(url), metadata }, signal);
 }
 
 /**
  * Fetch an HLS video (master .m3u8 → media playlist → segments →
- * concatenate) through the SW. Returns a Blob with `video/mp2t` MIME.
+ * concatenate) through the SW. Returns the MPEG-TS file's bytes.
  */
-function fetchVideoViaWorker(masterUrl: string, signal?: AbortSignal): Promise<Blob> {
+function fetchVideoViaWorker(masterUrl: string, signal?: AbortSignal): Promise<Uint8Array[]> {
 	return fetchViaWorker({ type: 'sbpx-fetch-video', masterUrl }, signal);
 }
 
@@ -387,7 +381,7 @@ export async function downloadBulkPhotos(
 
 	// Phase 2: download.
 	const total = allMedia.length;
-	const zip = new JSZip();
+	const zip = new ZipWriter();
 	const failed: BulkResultDetailed['failed'] = [];
 	// Track which items actually landed in the zip so we can persist them
 	// to chrome.storage.local after the run finishes. We mark items as
@@ -411,7 +405,7 @@ export async function downloadBulkPhotos(
 	// fill its transfer store and fail each other. Videos queue behind
 	// `videoTurn`; the workers waiting on it leave the others to the photos.
 	let videoTurn: Promise<unknown> = Promise.resolve();
-	const fetchVideoInTurn = (url: string): Promise<Blob> => {
+	const fetchVideoInTurn = (url: string): Promise<Uint8Array[]> => {
 		const fetched = videoTurn.then(() => fetchVideoViaWorker(url, signal));
 		videoTurn = fetched.catch(() => undefined);
 		return fetched;
@@ -427,7 +421,7 @@ export async function downloadBulkPhotos(
 				const activity = activityById.get(item.activityId);
 				const activityName = activity?.name;
 				try {
-					const blob =
+					const parts =
 						item.mediaType === 'video'
 							? await fetchVideoInTurn(item.url)
 							: await fetchPhotoViaWorker(
@@ -444,7 +438,7 @@ export async function downloadBulkPhotos(
 					// No `await` between choosing the path and adding the file, so two
 					// workers can't pick the same one.
 					const path = uniquePath(sanitizeFilename(applyFilenameTemplate(filenameTemplate, item, activity)), usedPaths);
-					zip.file(path, blob);
+					zip.add(path, parts);
 					succeededItems.push({ mediaId: item.mediaId, activityId: item.activityId });
 					if (item.mediaType === 'video') videoCount++;
 					else photoCount++;
@@ -459,11 +453,11 @@ export async function downloadBulkPhotos(
 		}),
 	);
 
-	// Final abort check before we commit to zip generation. If an abort
-	// fires here the in-memory `zip` object falls out of scope unreferenced -
-	// `generateAsync` never runs, so no archive bytes ever reach `downloadBlob`,
-	// and `markMediaIdsSaved` (below) is similarly skipped. The user sees a
-	// "Cancelled." status and a re-run picks up where they stopped.
+	// Final abort check before the zip is closed and handed to the browser.
+	// If an abort fires here the `zip` falls out of scope unreferenced: no
+	// archive reaches `downloadBlob`, and `markMediaIdsSaved` (below) is
+	// skipped too. The user sees a "Cancelled." status and a re-run picks up
+	// where they stopped.
 	signal?.throwIfAborted();
 	const successCount = total - failed.length;
 	if (successCount === 0) {
@@ -472,12 +466,9 @@ export async function downloadBulkPhotos(
 
 	// Phase 3: zip + emit.
 	onProgress?.({ stage: 'zipping' });
-	const blob = await zip.generateAsync({
-		type: 'blob',
-		// Photos and videos are already compressed; store-only is faster
-		// and yields the same output size as DEFLATE within rounding.
-		compression: 'STORE',
-	});
+	// Photos and videos are already compressed, so the zip stores them as
+	// they are; closing it writes the directory and nothing else.
+	const blob = zip.finish();
 	// Filename rules:
 	//   - one activity contributed     →  strava_media_<activity-id>.zip
 	//   - many activities, photos only →  strava_photos_<date>.zip

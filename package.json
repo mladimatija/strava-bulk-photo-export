@@ -51,7 +51,7 @@
 		"vite": "^8.2.1"
 	},
 	"dependencies": {
-		"jszip": "^3.10.1",
+		"fflate": "^0.8.4",
 		"piexifjs": "^1.0.6"
 	},
 	"simple-git-hooks": {

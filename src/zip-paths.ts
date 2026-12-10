@@ -11,8 +11,8 @@ export function sanitizeFilename(name: string): string {
 	// inside the zip from a template like `{date}/{kind}-{index}.{ext}`), but
 	// empty / `.` / `..` segments must be dropped so a pathological input
 	// (activity name that sanitizes to an empty component) can't produce a
-	// leading-slash or parent-traversal path. JSZip neutralises both today,
-	// but leaning on that for path safety is brittle - belt-and-suspenders.
+	// leading-slash or parent-traversal path. The zip writer stores the
+	// path it is given, so this is what keeps such an entry out of the zip.
 	const safe = cleaned
 		.split('/')
 		.filter((segment) => segment !== '' && segment !== '.' && segment !== '..')

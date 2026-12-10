@@ -101,8 +101,8 @@ export interface BulkResult {
  *     completion (success or fail) with a running counter over total items.
  *   - 'throttled'   - Strava answered HTTP 429; the run waits `seconds`
  *     before asking again.
- *   - 'zipping'     - emitted once when fetches are done and JSZip starts
- *     assembling the archive.
+ *   - 'zipping'     - emitted once when fetches are done and the zip is
+ *     being closed.
  */
 export type ProgressEvent =
 	| { stage: 'discovering'; completed: number; total: number }
