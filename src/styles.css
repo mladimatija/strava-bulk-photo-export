@@ -226,8 +226,8 @@
 	display: none;
 }
 
-/* Ko-fi widget - uses the official kofi6.png asset (bundled as a data URL via
-   scripts/build-kofi.js). The image already carries Ko-fi's brand styling,
+/* Ko-fi widget - uses the official kofi6.png asset (src/kofi.png, inlined
+   as a data URL by Vite). The image already carries Ko-fi's brand styling,
    so we just need to render it cleanly. */
 .sbpx-kofi {
 	display: inline-block;

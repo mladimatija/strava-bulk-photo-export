@@ -20,7 +20,7 @@
 // interlock, and `STATE.includeVideos` toggle.
 
 import { downloadBulkPhotos, type BulkResultDetailed } from './photo-downloader.ts';
-import { KOFI_IMAGE } from './kofi-asset.ts';
+import KOFI_IMAGE from './kofi.png?inline';
 import { t, tn } from './i18n.ts';
 import type { ActivityRow, StatusKind } from './types.ts';
 

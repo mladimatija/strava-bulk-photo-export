@@ -102,7 +102,7 @@ https://chromewebstore.google.com/detail/strava-bulk-photo-export/gjflabjekffabm
 git clone https://github.com/mladimatija/strava-bulk-photo-export.git
 cd strava-bulk-photo-export
 npm install         # also installs git hooks via simple-git-hooks
-npm run build       # runs prebuild (icons + kofi + type-check) then vite build
+npm run build       # runs prebuild (icons + type-check) then vite build
 ```
 
 Then in Chrome:

@@ -46,10 +46,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # The `pretype-check` script in package.json runs build-kofi.js, which
-      # writes src/kofi-asset.ts - content.ts needs that file to compile.
-      # The hook also fires when the release workflow's `npm run check`
-      # invokes type-check, so the kofi fetch is wired in one place only.
       - run: npm run type-check
 
   build:
