@@ -750,62 +750,53 @@ function tick(): void {
 	renderToolbarCounts();
 }
 
-/**
- * Run `tick()` at most once per debounce window, suppressing both rapid
- * bursts (Strava's React re-rendering 100 rows in one frame) and re-entrant
- * fires triggered by our own injection. When the user has another Strava
- * extension active (notably Strava Bulk GPX, which shares the activities
- * table with us), the cross-talk between the two extensions' observers used
- * to drive `tick()` once per frame indefinitely - tightening the schedule
- * here is the cheap, local fix.
- */
-const OBSERVER_DEBOUNCE_MS = 100;
-let scheduledTick: ReturnType<typeof setTimeout> | null = null;
-let mutatingSelf = 0;
-
-function scheduleTick(): void {
-	if (scheduledTick !== null) return;
-	scheduledTick = setTimeout(() => {
-		scheduledTick = null;
-		// Increment around tick() so any DOM writes the injection helpers
-		// make won't re-trigger the observer's queue.
-		mutatingSelf++;
-		try {
-			tick();
-		} finally {
-			mutatingSelf--;
-		}
-	}, OBSERVER_DEBOUNCE_MS);
-}
+/** On an activity page, stop looking for photos this long after load. */
+const GIVE_UP_MS = 30_000;
 
 function start(): void {
 	// Initial mount: paint the toolbar + per-row controls before the user
 	// gets a chance to interact.
-	mutatingSelf++;
-	try {
-		tick();
-	} finally {
-		mutatingSelf--;
-	}
+	tick();
 
 	// Strava's React reflows the table on every search / sort / pagination.
 	// A single observer on the body handles all of it; the injection helpers
-	// are idempotent. The two safeguards that actually matter for perf are
-	// the 100 ms debounce in scheduleTick() and the `mutatingSelf` guard
-	// below; an earlier version of this observer also tried to filter
-	// mutation records by inspecting `record.target.closest('table')`, but
-	// that mishandled the very first re-render (Strava appends the <table>
-	// to a <div> - closest() walks UP from the div, never finds the table)
-	// and dropped the mutations that would inject our row buttons. Drop the
-	// filter; the debounce alone keeps the tick rate sane.
-	const obs = new MutationObserver(() => {
-		// Drop the batch if we're the ones writing to the DOM. Without
-		// this, the very mutations we cause in tick() would re-arm the
-		// debounced callback in a loop.
-		if (mutatingSelf > 0) return;
-		scheduleTick();
+	// are idempotent. Three things keep it from doing needless work:
+	//
+	//   - One re-render is a burst of mutations, so they're coalesced into a
+	//     single tick on the next frame.
+	//   - Our own toolbar updates (the status line changes with every file of
+	//     a download) are none of Strava's doing and don't schedule one.
+	//   - What a tick itself writes - cells, checkboxes, the toolbar - is
+	//     taken off the observer's queue before it's delivered. A flag set
+	//     around tick() can't do that: the records are delivered after tick()
+	//     has returned and cleared it. Without this, every tick that changed
+	//     something scheduled another, and with Strava Bulk GPX also on the
+	//     page (it shares the table with us) each extension's writes kept the
+	//     other's observer going.
+	let scheduled = false;
+	const obs = new MutationObserver((records) => {
+		if (scheduled) return;
+		const toolbar = STATE.toolbar;
+		if (toolbar && records.every((r) => toolbar.contains(r.target))) return;
+		scheduled = true;
+		requestAnimationFrame(() => {
+			scheduled = false;
+			tick();
+			obs.takeRecords();
+		});
 	});
 	obs.observe(document.body, { childList: true, subtree: true });
+
+	// Most activity pages have no photos and never get a toolbar, while
+	// their maps and charts keep mutating the page for as long as it's open.
+	// Photos are part of the page Strava serves, so if none have shown up by
+	// now, none will: stop watching. A mounted toolbar keeps the observer,
+	// which puts it back should Strava's re-rendering drop it.
+	if (parseSingleActivityFromPage()) {
+		window.setTimeout(() => {
+			if (!STATE.toolbar) obs.disconnect();
+		}, GIVE_UP_MS);
+	}
 }
 
 if (document.readyState === 'loading') {
