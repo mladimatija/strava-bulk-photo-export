@@ -32,7 +32,7 @@ Iterate with `npm run dev` for HMR, or `npm run build` then click the reload ico
 - `npm run format:check` - Prettier verification (use `npm run format` to fix).
 - `npm run type-check` - `tsc --noEmit` against the project tsconfig.
 
-CI runs the same three as separate jobs plus a build job and an E2E job. Run `npm run check` locally before pushing to avoid the CI ping-pong.
+CI runs the same three plus the unit tests (`npm run test:unit`) as steps of one **Check** job - all of them, even when an earlier one fails - and then builds and runs the Playwright E2E suite in a second job. Run `npm run check` locally before pushing to avoid the CI ping-pong.
 
 ## Running the tests
 
@@ -41,22 +41,24 @@ The Playwright suite is split into two projects: `e2e` (behaviour assertions) an
 ```bash
 npm run test:install     # one-time: install Playwright's bundled Chromium + system deps
 npm run build            # tests run against dist/, so always build first
+npm run test:unit        # unit tests (tests/unit), no build needed
 npm test                 # E2E behaviour assertions (tests/e2e/extension.spec.ts)
 npm run test:screenshots # regenerate docs/screenshots/* and docs/store/screenshot-*.png
 ```
 
 There are two fixtures: `tests/fixtures/strava-training.html` (a stripped-down activities table with five rows) and `tests/fixtures/strava-activity.html` (a fuller replica of `/activities/<id>` with sidenav, heading, photo strip, weather block, and stats column). Tests opt into the activity fixture via `test.use({ fixtureKind: 'activity' })`; the default is `'training'`.
 
-### Headful Chromium and xvfb-run
+### Headless Chromium
 
-The fixture launches Chromium with `headless: false` because Chrome only loads extensions in headful mode - the old headless mode silently ignores `--load-extension`, and Chrome 137+ additionally requires `--disable-features=DisableLoadExtensionCommandLineSwitch` to permit the flag at all. On macOS and Windows that just means a visible browser window pops up while the suite runs. On Linux (including CI runners and headless dev VMs) you need a virtual display, so prefix the command with `xvfb-run`:
+The fixture launches Chromium's new headless mode (`channel: 'chromium'`), which loads extensions; Playwright's default headless shell silently ignores `--load-extension`. Chrome 137+ additionally requires `--disable-features=DisableLoadExtensionCommandLineSwitch` to permit the flag at all. No window opens and no display is needed, on Linux CI included. To watch the tests run, set `PWTEST_HEADED=1`:
 
 ```bash
-xvfb-run --auto-servernum npm test
-xvfb-run --auto-servernum npm run test:screenshots
+PWTEST_HEADED=1 npm test
 ```
 
-The `release.yml` workflow does this for you automatically; local Linux contributors need to do it manually.
+### Unit tests
+
+`npm run test:unit` runs `tests/unit/` under `node --test`. Node 24 strips TypeScript types itself, so there is no build step and no test framework to install. They cover the modules that need no browser: media discovery, EXIF, the HLS playlist parser, zip paths and the zip writer, the transfer store, retry timing, the saved history and the message files.
 
 ### Running against your installed Chrome stable
 
