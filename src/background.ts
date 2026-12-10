@@ -440,19 +440,33 @@ async function fetchHls(
 	const chunks: Uint8Array[] = new Array<Uint8Array>(totalSegments);
 	const segmentConcurrency = Math.min(4, totalSegments);
 	let segmentCursor = 0;
-	await Promise.all(
-		Array.from({ length: segmentConcurrency }, async () => {
-			while (segmentCursor < totalSegments) {
-				signal.throwIfAborted();
-				const i = segmentCursor++;
-				const url = parsed.segments[i]!;
-				const res = await fetchWithRetry(url, signal);
-				if (!res.ok) throw new Error(`segment HTTP ${res.status}`);
-				const buf = await res.arrayBuffer();
-				chunks[i] = new Uint8Array(buf);
-			}
-		}),
-	);
+	// One failed segment fails the video, so the other workers' requests are
+	// stopped with it rather than left to fetch the rest for nothing. `group`
+	// also ends when the caller's signal does.
+	const group = new AbortController();
+	const onAbort = (): void => group.abort(signal.reason);
+	signal.addEventListener('abort', onAbort, { once: true });
+	if (signal.aborted) onAbort();
+	try {
+		await Promise.all(
+			Array.from({ length: segmentConcurrency }, async () => {
+				while (segmentCursor < totalSegments) {
+					group.signal.throwIfAborted();
+					const i = segmentCursor++;
+					const url = parsed.segments[i]!;
+					const res = await fetchWithRetry(url, group.signal);
+					if (!res.ok) throw new Error(`segment HTTP ${res.status}`);
+					const buf = await res.arrayBuffer();
+					chunks[i] = new Uint8Array(buf);
+				}
+			}),
+		);
+	} catch (e) {
+		group.abort();
+		throw e;
+	} finally {
+		signal.removeEventListener('abort', onAbort);
+	}
 	let total = 0;
 	for (const c of chunks) total += c.byteLength;
 	const merged = new Uint8Array(total);
