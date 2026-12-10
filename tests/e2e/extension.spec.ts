@@ -1302,11 +1302,8 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		// Pause the activity HTML fetch (the discovery phase). The
 		// content script's discoverMediaForActivity uses `fetch(url,
 		// { signal })`, so AbortController.abort() interrupts the
-		// active request directly - whereas pausing the photo CDN
-		// would block downloadBulkPhotos inside fetchPhotoViaWorker
-		// (which goes through chrome.runtime.sendMessage; no signal
-		// threads into the SW) and the cancel wouldn't land until the
-		// active item completed.
+		// active request directly. (The download phase has its own test
+		// below.)
 		// eslint-disable-next-line @typescript-eslint/no-empty-function
 		let release: () => void = () => {};
 		const releasing = new Promise<void>((resolve) => {
@@ -1341,6 +1338,51 @@ test.describe('Strava Bulk Photo Export extension', () => {
 
 		// Release the paused fetch so the route handler unblocks and the
 		// Playwright context doesn't leak a hanging request into the next test.
+		release();
+	});
+
+	// Cancel has to work during the download phase too. A photo or video is
+	// fetched by the service worker on the content script's behalf; the
+	// cancel reaches it as an `sbpx-abort` message, and the content script
+	// stops waiting at once rather than when the worker is done.
+	test('Cancel stops a run that is waiting on a download in the service worker', async ({ extensionPage }) => {
+		const cdn = 'https://dgtzuqphqg23d.cloudfront.net';
+		await extensionPage.route('**/activities/9000000001', async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/html; charset=utf-8',
+				body: activityPageHtml('9000000001', { photos: [{ id: 'slow', largeUrl: `${cdn}/slow.jpg` }] }),
+			});
+		});
+		// The photo CDN never answers until the test lets it.
+		// eslint-disable-next-line @typescript-eslint/no-empty-function
+		let release: () => void = () => {};
+		const releasing = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let requested = 0;
+		await extensionPage.context().route(`${cdn}/**`, async (route) => {
+			requested++;
+			await releasing;
+			await route.abort().catch(() => undefined);
+		});
+
+		await installAnchorClickCapture(extensionPage);
+		await extensionPage.locator('.sbpx-row-cb').first().check();
+		await extensionPage.locator('[data-role="bulk"]').click();
+		// The run is past discovery and waiting on the photo.
+		await expect.poll(() => requested).toBeGreaterThan(0);
+		await extensionPage.locator('.sbpx-toolbar-list [data-role="cancel"]').click();
+
+		const status = extensionPage.locator('[data-role="status"][data-kind="warn"] [data-role="status-text"]');
+		await expect(status).toHaveText('Cancelled.');
+		// Nothing was saved, and the worker asked for nothing more (the
+		// sized-URL fallback, a retry) once it was told to stop.
+		const asked = requested;
+		await extensionPage.waitForTimeout(1500);
+		expect(requested).toBe(asked);
+		expect(await readCapturedAnchorClicks(extensionPage)).toHaveLength(0);
+
 		release();
 	});
 

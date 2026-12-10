@@ -148,12 +148,8 @@ async function materializeBlob(res: FetchSuccess): Promise<Blob> {
 	return new Blob(parts, { type: res.mimeType });
 }
 
-async function releaseTransfer(transferId: string): Promise<void> {
-	try {
-		await chrome.runtime.sendMessage({ type: 'sbpx-release-transfer', transferId });
-	} catch {
-		/* nothing to release it from */
-	}
+function releaseTransfer(transferId: string): Promise<void> {
+	return sendQuietly({ type: 'sbpx-release-transfer', transferId });
 }
 
 /** How long to wait before asking again when the SW's transfer store is full. */
@@ -170,14 +166,50 @@ const MAX_BUSY_RETRIES = 30;
 async function fetchViaWorker(message: object, signal?: AbortSignal): Promise<Blob> {
 	for (let attempt = 0; ; attempt++) {
 		signal?.throwIfAborted();
-		// Annotate at the declaration so typescript-eslint's no-unsafe-assignment
-		// is happy - bare `await chrome.runtime.sendMessage(…)` returns `any`,
-		// and the linter strips trailing `as T | undefined` casts on auto-fix.
-		const res: FetchResponse | undefined = await chrome.runtime.sendMessage(message);
+		const res = await askWorker(message, signal);
 		if (!res) throw new Error('Extension service worker unavailable - try reloading the page.');
 		if (res.ok) return await materializeBlob(res);
 		if (!res.busy || attempt >= MAX_BUSY_RETRIES) throw new Error(res.error);
 		await sleep(BUSY_RETRY_MS, signal);
+	}
+}
+
+/**
+ * Send the SW a fetch request and wait for its answer - or for `signal`:
+ * on Cancel this rejects at once with the signal's AbortError rather than
+ * when the SW is done, and tells the SW to stop the fetch (a video is many
+ * requests, and it would otherwise download the rest for nobody).
+ */
+function askWorker(message: object, signal?: AbortSignal): Promise<FetchResponse | undefined> {
+	const requestId = crypto.randomUUID();
+	// Annotate at the declaration so typescript-eslint's no-unsafe-assignment
+	// is happy - bare `chrome.runtime.sendMessage(…)` returns `Promise<any>`.
+	const answer: Promise<FetchResponse | undefined> = chrome.runtime.sendMessage({ ...message, requestId });
+	if (!signal) return answer;
+	return new Promise((resolve, reject) => {
+		const onAbort = (): void => {
+			void sendQuietly({ type: 'sbpx-abort', requestId });
+			// The abort may reach the SW after it finished: if what it then
+			// answers is a held transfer, nobody will drain it - release it.
+			void answer.then(
+				(late) => {
+					if (late?.ok && !late.inline) void releaseTransfer(late.transferId);
+				},
+				() => undefined,
+			);
+			reject(signal.reason as Error);
+		};
+		signal.addEventListener('abort', onAbort, { once: true });
+		answer.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+	});
+}
+
+/** Send the SW a message whose answer, or failure, doesn't matter. */
+async function sendQuietly(message: object): Promise<void> {
+	try {
+		await chrome.runtime.sendMessage(message);
+	} catch {
+		/* the worker is gone, and whatever the message was about with it */
 	}
 }
 

@@ -32,16 +32,25 @@
 
 import { injectExif, isJpeg, type PhotoMetadata } from './exif.ts';
 import { parseM3u8 } from './hls.ts';
+import { sleep } from './retry.ts';
 import { TransferStore } from './transfers.ts';
 
 interface FetchPhotoRequest {
 	type: 'sbpx-fetch-photo';
 	urlCandidates: string[];
 	metadata?: PhotoMetadata;
+	/** Names this fetch, so an `sbpx-abort` can stop it. */
+	requestId?: string;
 }
 interface FetchVideoRequest {
 	type: 'sbpx-fetch-video';
 	masterUrl: string;
+	requestId?: string;
+}
+/** Stop the fetch that was started with this `requestId` (the user clicked Cancel). */
+interface AbortRequest {
+	type: 'sbpx-abort';
+	requestId: string;
 }
 interface ReadChunkRequest {
 	type: 'sbpx-read-chunk';
@@ -52,7 +61,7 @@ interface ReleaseTransferRequest {
 	type: 'sbpx-release-transfer';
 	transferId: string;
 }
-type IncomingRequest = FetchPhotoRequest | FetchVideoRequest | ReadChunkRequest | ReleaseTransferRequest;
+type IncomingRequest = FetchPhotoRequest | FetchVideoRequest | ReadChunkRequest | ReleaseTransferRequest | AbortRequest;
 
 interface FetchPhotoInlineSuccess {
 	ok: true;
@@ -119,7 +128,11 @@ function isIncomingRequest(x: unknown): x is IncomingRequest {
 	if (typeof x !== 'object' || x === null) return false;
 	const t = (x as { type?: unknown }).type;
 	return (
-		t === 'sbpx-fetch-photo' || t === 'sbpx-fetch-video' || t === 'sbpx-read-chunk' || t === 'sbpx-release-transfer'
+		t === 'sbpx-fetch-photo' ||
+		t === 'sbpx-fetch-video' ||
+		t === 'sbpx-read-chunk' ||
+		t === 'sbpx-release-transfer' ||
+		t === 'sbpx-abort'
 	);
 }
 
@@ -134,10 +147,14 @@ chrome.runtime.onMessage.addListener((req: unknown, _sender, sendResponse: (resp
 		try {
 			switch (req.type) {
 				case 'sbpx-fetch-photo':
-					sendResponse(await handlePhotoFetch(req));
+					sendResponse(await abortable(req.requestId, (signal) => handlePhotoFetch(req, signal)));
 					return;
 				case 'sbpx-fetch-video':
-					sendResponse(await handleVideoFetch(req));
+					sendResponse(await abortable(req.requestId, (signal) => handleVideoFetch(req, signal)));
+					return;
+				case 'sbpx-abort':
+					IN_FLIGHT.get(req.requestId)?.abort();
+					sendResponse({ ok: true });
 					return;
 				case 'sbpx-read-chunk':
 					sendResponse(handleReadChunk(req));
@@ -153,6 +170,29 @@ chrome.runtime.onMessage.addListener((req: unknown, _sender, sendResponse: (resp
 	// Keep the channel open until the async sendResponse fires.
 	return true;
 });
+
+// ---------- Cancelling ----------
+
+/** The fetches under way that were given a `requestId`, each with the means to stop it. */
+const IN_FLIGHT = new Map<string, AbortController>();
+
+/**
+ * Run a fetch handler so that an `sbpx-abort` naming `requestId` stops it:
+ * its network requests are aborted and its waits cut short, instead of the
+ * worker downloading the rest of a video nobody is waiting for.
+ */
+async function abortable(
+	requestId: string | undefined,
+	run: (signal: AbortSignal) => Promise<ResponseEnvelope>,
+): Promise<ResponseEnvelope> {
+	const controller = new AbortController();
+	if (typeof requestId === 'string') IN_FLIGHT.set(requestId, controller);
+	try {
+		return await run(controller.signal);
+	} finally {
+		if (typeof requestId === 'string') IN_FLIGHT.delete(requestId);
+	}
+}
 
 // ---------- Chunked transfer state ----------
 
@@ -255,50 +295,38 @@ function handleReleaseTransfer(req: ReleaseTransferRequest): ReleaseSuccess {
 
 // ---------- Network helpers ----------
 
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /**
  * Retry on transient HTTP statuses (429 + 5xx) and network errors.
  * 4xx responses pass straight through so the caller can try the next
  * URL candidate (the bare → sized photo fallback relies on seeing 404s).
+ * An aborted `signal` ends it at once, with the fetch's AbortError.
  *
  * Defaults: one retry, 500 ms initial backoff (1 s on attempt 2).
  */
 async function fetchWithRetry(
 	url: string,
-	init?: RequestInit,
+	signal: AbortSignal,
 	{ retries = 1, baseDelayMs = 500 }: { retries?: number; baseDelayMs?: number } = {},
 ): Promise<Response> {
-	let lastErr: unknown = null;
-	for (let attempt = 0; attempt <= retries; attempt++) {
+	for (let attempt = 0; ; attempt++) {
 		try {
-			const res = await fetch(url, init);
-			if (!res.ok && (res.status === 429 || res.status >= 500) && attempt < retries) {
-				await sleep(baseDelayMs * 2 ** attempt);
-				continue;
-			}
-			return res;
+			const res = await fetch(url, { credentials: 'omit', signal });
+			if (res.ok || (res.status !== 429 && res.status < 500) || attempt >= retries) return res;
 		} catch (e) {
-			lastErr = e;
-			if (attempt < retries) {
-				await sleep(baseDelayMs * 2 ** attempt);
-				continue;
-			}
-			throw e;
+			if (signal.aborted || attempt >= retries) throw e;
 		}
+		await sleep(baseDelayMs * 2 ** attempt, signal);
+		signal.throwIfAborted();
 	}
-	throw lastErr instanceof Error ? lastErr : new Error('fetch failed');
 }
 
 // ---------- Photo fetch ----------
 
-async function handlePhotoFetch(req: FetchPhotoRequest): Promise<ResponseEnvelope> {
+async function handlePhotoFetch(req: FetchPhotoRequest, signal: AbortSignal): Promise<ResponseEnvelope> {
 	let lastError = 'no candidates';
 	for (const url of req.urlCandidates) {
 		try {
-			const res = await fetchWithRetry(url, { credentials: 'omit' });
+			const res = await fetchWithRetry(url, signal);
 			if (!res.ok) {
 				lastError = `HTTP ${res.status}`;
 				continue;
@@ -319,6 +347,8 @@ async function handlePhotoFetch(req: FetchPhotoRequest): Promise<ResponseEnvelop
 			}
 			return buildPhotoResponse(bytes, mimeType, url);
 		} catch (e) {
+			// Cancelled: the next candidate isn't wanted either.
+			if (signal.aborted) throw e;
 			lastError = e instanceof Error ? e.message : String(e);
 		}
 	}
@@ -337,8 +367,8 @@ function guessMimeFromBytes(firstBytes: Uint8Array): string | null {
 
 // ---------- HLS video fetch ----------
 
-async function handleVideoFetch(req: FetchVideoRequest): Promise<ResponseEnvelope> {
-	const { bytes, segmentCount } = await fetchHls(req.masterUrl);
+async function handleVideoFetch(req: FetchVideoRequest, signal: AbortSignal): Promise<ResponseEnvelope> {
+	const { bytes, segmentCount } = await fetchHls(req.masterUrl, signal);
 	return buildVideoResponse(bytes, 'video/mp2t', segmentCount);
 }
 
@@ -353,8 +383,11 @@ async function handleVideoFetch(req: FetchVideoRequest): Promise<ResponseEnvelop
  * (VLC, mpv, QuickTime with the right extension) play this directly;
  * `ffmpeg -i out.ts -c copy out.mp4` is a lossless remux to MP4.
  */
-async function fetchHls(initialUrl: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; segmentCount: number }> {
-	const firstRes = await fetchWithRetry(initialUrl, { credentials: 'omit' });
+async function fetchHls(
+	initialUrl: string,
+	signal: AbortSignal,
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; segmentCount: number }> {
+	const firstRes = await fetchWithRetry(initialUrl, signal);
 	if (!firstRes.ok) throw new Error(`HTTP ${firstRes.status}`);
 	const firstText = await firstRes.text();
 	let parsed = parseM3u8(firstText, initialUrl);
@@ -362,7 +395,7 @@ async function fetchHls(initialUrl: string): Promise<{ bytes: Uint8Array<ArrayBu
 	if (parsed.variants.length > 0 && parsed.segments.length === 0) {
 		// Master playlist - resolve to a media playlist.
 		const best = parsed.variants.reduce((a, b) => (a.bandwidth >= b.bandwidth ? a : b));
-		const mediaRes = await fetchWithRetry(best.url, { credentials: 'omit' });
+		const mediaRes = await fetchWithRetry(best.url, signal);
 		if (!mediaRes.ok) throw new Error(`HTTP ${mediaRes.status}`);
 		const mediaText = await mediaRes.text();
 		parsed = parseM3u8(mediaText, best.url);
@@ -384,9 +417,10 @@ async function fetchHls(initialUrl: string): Promise<{ bytes: Uint8Array<ArrayBu
 	await Promise.all(
 		Array.from({ length: segmentConcurrency }, async () => {
 			while (segmentCursor < totalSegments) {
+				signal.throwIfAborted();
 				const i = segmentCursor++;
 				const url = parsed.segments[i]!;
-				const res = await fetchWithRetry(url, { credentials: 'omit' });
+				const res = await fetchWithRetry(url, signal);
 				if (!res.ok) throw new Error(`segment HTTP ${res.status}`);
 				const buf = await res.arrayBuffer();
 				chunks[i] = new Uint8Array(buf);
