@@ -150,6 +150,25 @@ export function decodeHtmlEntities(s: string): string {
 		.replace(/&amp;/g, '&');
 }
 
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+
+/**
+ * A caption as the athlete typed it. Strava sends `caption_escaped`: the
+ * text made safe for HTML, so "Tom & Jerry" arrives as "Tom &amp; Jerry".
+ * Decodes the named entities HTML escaping produces and numeric ones
+ * (`&#39;`, `&#x27;`), each once; anything else that looks like an entity
+ * is text and stays.
+ */
+export function unescapeCaption(escaped: string): string {
+	return escaped.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, body: string) => {
+		if (body.startsWith('#')) {
+			const code = /^#x/i.test(body) ? parseInt(body.slice(2), 16) : Number(body.slice(1));
+			return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+		}
+		return NAMED_ENTITIES[body.toLowerCase()] ?? entity;
+	});
+}
+
 /** Recursively walk a parsed JSON object looking for the photo array. */
 function findPhotosArray(obj: unknown): StravaMediaJson[] {
 	if (Array.isArray(obj)) {
@@ -304,6 +323,12 @@ function findMatching(s: string, open: number, openCh: string, closeCh: string):
 	return -1;
 }
 
+function captionOf(raw: StravaMediaJson): string | undefined {
+	return typeof raw.caption_escaped === 'string'
+		? emptyToUndefined(unescapeCaption(raw.caption_escaped).trim())
+		: undefined;
+}
+
 /**
  * The id an item is known by, in this run and in the saved history: Strava's
  * own when it gives one. An item without one is identified by its place in
@@ -353,7 +378,7 @@ export function toMediaRef(
 			thumbnailUrl: typeof raw.thumbnail === 'string' && isVideoCdnUrl(raw.thumbnail) ? raw.thumbnail : undefined,
 			lat: typeof raw.lat === 'number' ? raw.lat : undefined,
 			lng: typeof raw.lng === 'number' ? raw.lng : undefined,
-			caption: emptyToUndefined(raw.caption_escaped?.trim()),
+			caption: captionOf(raw),
 			dateTimeOriginal,
 			kindIndex,
 			ext,
@@ -375,7 +400,7 @@ export function toMediaRef(
 		thumbnailUrl: typeof raw.thumbnail === 'string' ? raw.thumbnail : undefined,
 		lat: typeof raw.lat === 'number' ? raw.lat : undefined,
 		lng: typeof raw.lng === 'number' ? raw.lng : undefined,
-		caption: emptyToUndefined(raw.caption_escaped?.trim()),
+		caption: captionOf(raw),
 		dateTimeOriginal,
 		kindIndex,
 		ext,
