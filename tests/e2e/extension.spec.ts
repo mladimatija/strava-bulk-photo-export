@@ -2061,6 +2061,40 @@ test.describe('Single-activity page', () => {
 		expect(clicks.find((c) => c.download === `strava_media_${SINGLE_FIXTURE_ACTIVITY_ID}.zip`)).toBeDefined();
 	});
 
+	test('a table of activity links on an activity page is not taken for the activities list', async ({
+		extensionPage,
+	}) => {
+		// An activity without photos, whose page has a table that links to
+		// `/activities/…` (as Strava's segment and lap tables do).
+		await extensionPage.route('**/activities/9000000555', async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/html; charset=utf-8',
+				body: `<!doctype html><html><body><h1 class="activity-name">No photos</h1>
+<table class="segments"><tbody>
+<tr><td><a href="/activities/9000000555/segments/1">Climb</a></td></tr>
+<tr><td><a href="/activities/9000000555/segments/2">Sprint</a></td></tr>
+</tbody></table></body></html>`,
+			});
+		});
+		await extensionPage.goto('https://www.strava.com/activities/9000000555');
+		// Give the content script's first pass time to run.
+		await extensionPage.waitForTimeout(500);
+		await expect(extensionPage.locator('.sbpx-toolbar')).toHaveCount(0);
+		await expect(extensionPage.locator('.sbpx-row-cb')).toHaveCount(0);
+
+		// The script is alive: photos arriving later still get the toolbar,
+		// and the table is still left alone.
+		await extensionPage.evaluate(() => {
+			const container = document.createElement('div');
+			container.id = 'activity-photos-container';
+			container.innerHTML = '<div data-react-class="MediaThumbnailList"></div>';
+			document.body.appendChild(container);
+		});
+		await expect(extensionPage.locator('.sbpx-toolbar-single')).toHaveCount(1);
+		await expect(extensionPage.locator('.sbpx-row-cb')).toHaveCount(0);
+	});
+
 	test('dark-mode CSS variables flip when html.dark is set', async ({ extensionPage }) => {
 		// Light-mode baseline.
 		const light = await extensionPage.evaluate(() => {

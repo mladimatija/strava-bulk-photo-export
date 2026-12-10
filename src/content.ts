@@ -727,9 +727,8 @@ async function handleBulkClick(): Promise<void> {
 // ---------- Boot + observer ----------
 
 function tick(): void {
-	// Prefer the single-activity flow when we're on `/activities/<id>` AND
-	// the page has photo thumbnails. Falls through to list mode (or no-op)
-	// otherwise.
+	// The single-activity flow when we're on `/activities/<id>` AND the page
+	// has photo thumbnails; nothing at all on an activity page without them.
 	const singleActivity = parseSingleActivityFromPage();
 	const singleAnchor = singleActivity ? findSinglePageAnchor() : null;
 	if (singleActivity && singleAnchor) {
@@ -737,6 +736,10 @@ function tick(): void {
 		renderToolbarCounts();
 		return;
 	}
+	// An activity page is never a list, with or without photos: its segment
+	// and lap tables link to `/activities/…` too, and must not be taken for
+	// the activities table and given checkboxes and a toolbar.
+	if (singleActivity) return;
 
 	const table = findActivitiesTable();
 	if (!table) return;
