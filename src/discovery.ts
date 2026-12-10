@@ -305,6 +305,18 @@ function findMatching(s: string, open: number, openCh: string, closeCh: string):
 }
 
 /**
+ * The id an item is known by, in this run and in the saved history: Strava's
+ * own when it gives one. An item without one is identified by its place in
+ * its activity - with the activity's id in front, because the history is
+ * keyed by this alone and "p-0" would otherwise be the first photo of every
+ * activity, and saving one would mark them all as saved.
+ */
+function mediaIdOf(raw: StravaMediaJson, activity: ActivityRow, place: string): string {
+	const own = raw.photo_id ?? raw.id;
+	return own !== undefined ? String(own) : `${activity.id}:${place}`;
+}
+
+/**
  * Translate a raw Strava JSON entry into the typed MediaRef the
  * downloader uses. Photos and videos take the same shape - the
  * `mediaType` discriminator tells the SW which fetch path to take.
@@ -335,7 +347,7 @@ export function toMediaRef(
 		const ext = 'ts';
 		return {
 			activityId: activity.id,
-			mediaId: String(raw.photo_id ?? raw.id ?? `v-${indices.video}`),
+			mediaId: mediaIdOf(raw, activity, `v-${indices.video}`),
 			mediaType,
 			url: m3u8,
 			thumbnailUrl: typeof raw.thumbnail === 'string' && isVideoCdnUrl(raw.thumbnail) ? raw.thumbnail : undefined,
@@ -357,7 +369,7 @@ export function toMediaRef(
 	const ext = extensionFromUrl(url, 'jpg');
 	return {
 		activityId: activity.id,
-		mediaId: String(raw.photo_id ?? raw.id ?? `p-${indices.photo}`),
+		mediaId: mediaIdOf(raw, activity, `p-${indices.photo}`),
 		mediaType,
 		url,
 		thumbnailUrl: typeof raw.thumbnail === 'string' ? raw.thumbnail : undefined,

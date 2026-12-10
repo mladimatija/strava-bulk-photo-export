@@ -60,6 +60,18 @@ void test('an item listed twice is kept once, and other hosts are left out', () 
 	);
 });
 
+void test('items without an id of their own are told apart by activity', () => {
+	const html = page([
+		{ media_type: 1, large: `${PHOTO_CDN}/a.jpg` },
+		{ media_type: 1, large: `${PHOTO_CDN}/b.jpg` },
+		{ media_type: 2, video: `${VIDEO_CDN}/v/master.m3u8` },
+		{ id: 77, media_type: 1, large: `${PHOTO_CDN}/c.jpg` },
+	]);
+	const ids = (activity: ActivityRow): string[] => parseActivityMedia(html, activity).map((r) => r.mediaId);
+	assert.deepEqual(ids(ACTIVITY), ['123:p-0', '123:p-1', '123:v-0', '77']);
+	assert.deepEqual(ids({ ...ACTIVITY, id: '456' }), ['456:p-0', '456:p-1', '456:v-0', '77']);
+});
+
 void test('a photo takes its own time, else the activity start', () => {
 	const refs = parseActivityMedia(
 		page(
