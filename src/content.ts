@@ -157,6 +157,9 @@ function makeRowCheckbox(a: ActivityRow): HTMLInputElement {
 	cb.type = 'checkbox';
 	cb.className = 'sbpx-row-cb';
 	cb.title = t('photoButtonTitle');
+	// A screen reader would otherwise read out a column of identical
+	// checkboxes; name each after its activity.
+	cb.setAttribute('aria-label', `${t('photoButtonTitle')}: ${a.name}`);
 	cb.checked = STATE.selected.has(a.id);
 	cb.addEventListener('change', () => {
 		if (cb.checked) STATE.selected.add(a.id);
@@ -175,6 +178,7 @@ function makeRowButton(a: ActivityRow): HTMLButtonElement {
 	btn.className = 'sbpx-btn sbpx-btn-primary sbpx-btn-row';
 	btn.textContent = t('photoButton');
 	btn.title = t('photoButtonTitle');
+	btn.setAttribute('aria-label', `${t('photoButtonTitle')}: ${a.name}`);
 	btn.addEventListener('click', async (e: MouseEvent) => {
 		e.preventDefault();
 		e.stopPropagation();
@@ -378,20 +382,23 @@ function buildToolbar(mode: ToolbarMode): HTMLDivElement {
 	// shows them once a discovering / downloading event arrives, and the
 	// finally block hides them on terminal state.
 	const statusHtml = `<span class="sbpx-tool sbpx-status" data-role="status">
-        <span class="sbpx-spinner" data-role="spinner" hidden></span>
-        <span class="sbpx-progress" data-role="progress" hidden>
+        <span class="sbpx-spinner" data-role="spinner" aria-hidden="true" hidden></span>
+        <span class="sbpx-progress" data-role="progress" aria-hidden="true" hidden>
           <span class="sbpx-progress-bar" data-role="progress-bar"></span>
         </span>
         <span class="sbpx-status-text" data-role="status-text"></span>
       </span>`;
+	// What screen readers hear of the status line (see announce()). Outside
+	// the status element, which is hidden while it has nothing to show.
+	const announceHtml = '<span class="sbpx-sr-only" role="status" data-role="announce"></span>';
 	const spacerHtml = '<span class="sbpx-spacer"></span>';
 	const kofiHtml = `<a class="sbpx-kofi" href="${KOFI_URL}" target="_blank" rel="noopener" title="${koFiLabel}">
         <img src="${KOFI_IMAGE}" alt="${koFiLabel}" />
       </a>`;
 	toolbar.innerHTML =
 		mode === 'list'
-			? `${selectAllHtml}${includeVideosHtml}${forceFreshHtml}${bulkBtnHtml}${cancelBtnHtml}${countHtml}${statusHtml}${spacerHtml}${kofiHtml}`
-			: `${bulkBtnHtml}${cancelBtnHtml}${includeVideosHtml}${forceFreshHtml}${spacerHtml}${statusHtml}`;
+			? `${selectAllHtml}${includeVideosHtml}${forceFreshHtml}${bulkBtnHtml}${cancelBtnHtml}${countHtml}${statusHtml}${spacerHtml}${kofiHtml}${announceHtml}`
+			: `${bulkBtnHtml}${cancelBtnHtml}${includeVideosHtml}${forceFreshHtml}${spacerHtml}${statusHtml}${announceHtml}`;
 
 	const selectAll = toolbar.querySelector<HTMLInputElement>('.sbpx-select-all-cb');
 	if (selectAll) {
@@ -552,6 +559,25 @@ function setStatus(text: string, kind: StatusKind = '', { spinner = false }: { s
 	textEl.textContent = text;
 	container.dataset.kind = kind;
 	spinnerEl.hidden = !spinner;
+	announce(text, spinner);
+}
+
+/** What the live region last said, digits aside (see {@link announce}). */
+let lastAnnounced = '';
+
+/**
+ * Tell screen readers what the status line says, through a visually hidden
+ * live region: results, errors and "Cancelled." were otherwise silent.
+ * Progress (`running`) is announced when its wording changes, not on every
+ * count - "Downloading 1 / 120 photos…" once, rather than a hundred and
+ * twenty times.
+ */
+function announce(text: string, running: boolean): void {
+	if (!STATE.toolbar) return;
+	const shape = text.replace(/\d+/g, '#');
+	if (running && shape === lastAnnounced) return;
+	lastAnnounced = shape;
+	STATE.toolbar.querySelector<HTMLElement>('[data-role="announce"]')!.textContent = text;
 }
 
 /**

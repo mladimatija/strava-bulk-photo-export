@@ -572,6 +572,27 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await expect(nestedRow).not.toHaveAttribute('data-sbpx-augmented', '1');
 	});
 
+	test('screen readers get named row controls and hear the status line', async ({ extensionPage }) => {
+		// Each row's controls are named after its activity, not all alike.
+		const firstRow = extensionPage.locator('tr[data-sbpx-id]').first();
+		const name = (await firstRow.locator('a[href*="/activities/"]').first().textContent())!.trim();
+		await expect(firstRow.locator('.sbpx-row-cb')).toHaveAttribute('aria-label', new RegExp(`: ${name}$`));
+		await expect(firstRow.locator('.sbpx-btn-row')).toHaveAttribute('aria-label', new RegExp(`: ${name}$`));
+
+		// The live region is in the accessibility tree but takes no room on screen.
+		const announcer = extensionPage.locator('.sbpx-toolbar [role="status"]');
+		await expect(announcer).toHaveCount(1);
+		const box = await announcer.boundingBox();
+		expect(box!.width).toBeLessThanOrEqual(1);
+
+		// A run's result is announced (the fixture's activity pages have no media).
+		await extensionPage.route('**/activities/*', async (route) => {
+			await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<html><body></body></html>' });
+		});
+		await firstRow.locator('.sbpx-btn-row').click();
+		await expect(announcer).toHaveText('No photos found in the selected activities.');
+	});
+
 	test('"Select all visible" ticks every row and updates the count', async ({ extensionPage }) => {
 		const selectAll = extensionPage.locator('.sbpx-select-all-cb');
 		await selectAll.check();
