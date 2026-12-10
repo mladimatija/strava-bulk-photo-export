@@ -117,6 +117,11 @@ type Ifd = Record<number, unknown>;
  *
  * What the file already carries is kept: its EXIF is read first and ours is
  * merged into it, so the camera's orientation, make and settings survive.
+ * Within piexifjs's limits: it knows the tags of EXIF 2.3, and one it
+ * doesn't know (the time-zone offsets of 2.31, say) isn't carried over. A
+ * block it can't read at all - an entry of a type it has no decoder for -
+ * makes it throw, and then the file is left exactly as it came, without
+ * our additions: the camera's metadata is worth more than Strava's copy.
  * Where both have a value, the camera's capture time and position win (they
  * are the photo's own; ours are Strava's upload time or the activity start,
  * and Strava's position for the photo), and our description wins (the
