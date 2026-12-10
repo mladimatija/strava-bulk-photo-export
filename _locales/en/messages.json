@@ -61,6 +61,13 @@
 		"message": "Building zip…",
 		"description": "Final stage of a bulk download - photos are fetched, now JSZip is assembling them."
 	},
+	"rateLimited": {
+		"message": "Strava is limiting requests - retrying in $SECONDS$ s…",
+		"description": "Progress status while Strava has asked us to slow down (HTTP 429). The download continues automatically after the wait.",
+		"placeholders": {
+			"seconds": { "content": "$1", "example": "10" }
+		}
+	},
 	"savedPhotos": {
 		"message": "Saved $COUNT$ photos from $ACTIVITIES$ activities.",
 		"description": "Terminal success message after a photos-only run.",

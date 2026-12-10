@@ -67,6 +67,15 @@
 	"buildingZip": {
 		"message": "正在建立 ZIP…"
 	},
+	"rateLimited": {
+		"message": "Strava 正在限制請求 - $SECONDS$ 秒後重試…",
+		"placeholders": {
+			"seconds": {
+				"content": "$1",
+				"example": "10"
+			}
+		}
+	},
 	"savedPhotos": {
 		"message": "已從 $ACTIVITIES$ 項活動中儲存 $COUNT$ 張照片。",
 		"placeholders": {

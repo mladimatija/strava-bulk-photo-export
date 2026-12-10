@@ -1362,6 +1362,37 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		release();
 	});
 
+	// Strava throttles page requests with HTTP 429 and a Retry-After. The
+	// run waits it out and asks again instead of treating the activity as
+	// having no photos.
+	test('a rate-limited activity page is retried after Retry-After', async ({ extensionPage }) => {
+		const cdn = 'https://dgtzuqphqg23d.cloudfront.net';
+		let pageRequests = 0;
+		await extensionPage.route('**/activities/9000000001', async (route) => {
+			pageRequests++;
+			if (pageRequests === 1) {
+				await route.fulfill({ status: 429, headers: { 'Retry-After': '1' }, body: 'Too Many Requests' });
+				return;
+			}
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/html; charset=utf-8',
+				body: activityPageHtml('9000000001', { photos: [{ id: 'photo-A', largeUrl: `${cdn}/photo-A.jpg` }] }),
+			});
+		});
+		await extensionPage.context().route(`${cdn}/**`, async (route) => {
+			await route.fulfill({ status: 200, contentType: 'image/jpeg', body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
+		});
+
+		await installAnchorClickCapture(extensionPage);
+		await extensionPage.locator('.sbpx-btn-row').first().click();
+
+		const statusText = extensionPage.locator('[data-role="status-text"]');
+		await expect(statusText).toHaveText('Strava is limiting requests - retrying in 1 s…');
+		await expect(statusText).toHaveText(/^Saved 1 /, { timeout: 5000 });
+		expect(pageRequests).toBe(2);
+	});
+
 	// Cancel has to work during the download phase too. A photo or video is
 	// fetched by the service worker on the content script's behalf; the
 	// cancel reaches it as an `sbpx-abort` message, and the content script

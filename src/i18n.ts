@@ -38,6 +38,7 @@ export type MessageKey =
 	| 'downloadingProgress'
 	| 'downloadingProgressMedia'
 	| 'buildingZip'
+	| 'rateLimited'
 	| 'savedPhotos'
 	| 'savedMedia'
 	| 'savedWithSkips'
@@ -78,6 +79,7 @@ const EN_FALLBACK: Record<MessageKey, string> = {
 	downloadingProgress: 'Downloading $1 / $2 photos…',
 	downloadingProgressMedia: 'Downloading $1 / $2 items…',
 	buildingZip: 'Building zip…',
+	rateLimited: 'Strava is limiting requests - retrying in $1 s…',
 	savedPhotos: 'Saved $1 photos from $2 activities.',
 	savedMedia: 'Saved $1 photos and $2 videos from $3 activities.',
 	savedWithSkips: 'Saved $1 items, skipped $2 ($3)',

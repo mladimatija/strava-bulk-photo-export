@@ -67,6 +67,15 @@
 	"buildingZip": {
 		"message": "Создание zip…"
 	},
+	"rateLimited": {
+		"message": "Strava ограничивает запросы - повтор через $SECONDS$ с…",
+		"placeholders": {
+			"seconds": {
+				"content": "$1",
+				"example": "10"
+			}
+		}
+	},
 	"savedPhotos": {
 		"message": "Сохранено $COUNT$ фото из $ACTIVITIES$ тренировок.",
 		"placeholders": {

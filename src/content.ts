@@ -671,6 +671,9 @@ async function runPhotoDownload(activities: ActivityRow[]): Promise<void> {
 					const key = includeVideos ? 'downloadingProgressMedia' : 'downloadingProgress';
 					setStatus(t(key, [String(ev.completed), String(ev.total)]), 'info', { spinner: true });
 					setProgress(ev.total > 0 ? ev.completed / ev.total : null);
+				} else if (ev.stage === 'throttled') {
+					// Strava asked us to slow down; the bar stays where it was.
+					setStatus(t('rateLimited', String(ev.seconds)), 'info', { spinner: true });
 				} else if (ev.stage === 'zipping') {
 					setStatus(t('buildingZip'), 'info', { spinner: true });
 					// Zipping is indeterminate - drop the bar back to the spinner-only state.

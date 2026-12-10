@@ -67,6 +67,15 @@
 	"buildingZip": {
 		"message": "Vytváří se zip…"
 	},
+	"rateLimited": {
+		"message": "Strava omezuje požadavky - nový pokus za $SECONDS$ s…",
+		"placeholders": {
+			"seconds": {
+				"content": "$1",
+				"example": "10"
+			}
+		}
+	},
 	"savedPhotos": {
 		"message": "Uloženo $COUNT$ fotek z $ACTIVITIES$ aktivit.",
 		"placeholders": {

@@ -32,7 +32,7 @@
 
 import { injectExif, isJpeg, type PhotoMetadata } from './exif.ts';
 import { parseM3u8 } from './hls.ts';
-import { sleep } from './retry.ts';
+import { retryDelayMs, sleep } from './retry.ts';
 import { TransferStore } from './transfers.ts';
 
 interface FetchPhotoRequest {
@@ -301,7 +301,8 @@ function handleReleaseTransfer(req: ReleaseTransferRequest): ReleaseSuccess {
  * URL candidate (the bare → sized photo fallback relies on seeing 404s).
  * An aborted `signal` ends it at once, with the fetch's AbortError.
  *
- * Defaults: one retry, 500 ms initial backoff (1 s on attempt 2).
+ * Defaults: one retry, after 500 ms - or after the response's Retry-After
+ * when it has one (1-60 s).
  */
 async function fetchWithRetry(
 	url: string,
@@ -309,13 +310,16 @@ async function fetchWithRetry(
 	{ retries = 1, baseDelayMs = 500 }: { retries?: number; baseDelayMs?: number } = {},
 ): Promise<Response> {
 	for (let attempt = 0; ; attempt++) {
+		let delayMs = baseDelayMs * 2 ** attempt;
 		try {
 			const res = await fetch(url, { credentials: 'omit', signal });
 			if (res.ok || (res.status !== 429 && res.status < 500) || attempt >= retries) return res;
+			// The CDN says when to come back: wait that long, not our guess.
+			delayMs = retryDelayMs(res, attempt, baseDelayMs);
 		} catch (e) {
 			if (signal.aborted || attempt >= retries) throw e;
 		}
-		await sleep(baseDelayMs * 2 ** attempt, signal);
+		await sleep(delayMs, signal);
 		signal.throwIfAborted();
 	}
 }

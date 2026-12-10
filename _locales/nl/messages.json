@@ -67,6 +67,15 @@
 	"buildingZip": {
 		"message": "Zip maken…"
 	},
+	"rateLimited": {
+		"message": "Strava beperkt verzoeken - nieuwe poging over $SECONDS$ s…",
+		"placeholders": {
+			"seconds": {
+				"content": "$1",
+				"example": "10"
+			}
+		}
+	},
 	"savedPhotos": {
 		"message": "$COUNT$ foto's opgeslagen uit $ACTIVITIES$ activiteiten.",
 		"placeholders": {

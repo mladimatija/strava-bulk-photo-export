@@ -67,6 +67,15 @@
 	"buildingZip": {
 		"message": "Lager zip…"
 	},
+	"rateLimited": {
+		"message": "Strava begrenser forespørsler - prøver igjen om $SECONDS$ s…",
+		"placeholders": {
+			"seconds": {
+				"content": "$1",
+				"example": "10"
+			}
+		}
+	},
 	"savedPhotos": {
 		"message": "Lagret $COUNT$ bilder fra $ACTIVITIES$ aktiviteter.",
 		"placeholders": {

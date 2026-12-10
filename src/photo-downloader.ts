@@ -18,10 +18,47 @@ import JSZip from 'jszip';
 import { localDate } from './dates.ts';
 import { dbg, stashLastMedia, stashLastResponse } from './debug.ts';
 import { parseActivityMedia, urlCandidates } from './discovery.ts';
-import { sleep } from './retry.ts';
+import { retryDelayMs, sleep } from './retry.ts';
 import { loadFilenameTemplate, loadSavedMediaIds, markMediaIdsSaved } from './storage.ts';
 import { applyFilenameTemplate, sanitizeFilename, uniquePath } from './zip-paths.ts';
-import type { ActivityRow, BulkResult, DownloadOptions, MediaRef } from './types.ts';
+import type { ActivityRow, BulkResult, DownloadOptions, MediaRef, ProgressCallback } from './types.ts';
+
+/** Retry a throttled (HTTP 429) activity page at most this many times before giving up on it. */
+const MAX_THROTTLE_RETRIES = 3;
+/** First wait when Strava throttles without saying for how long; doubles each time. */
+const THROTTLE_BACKOFF_MS = 5000;
+
+/**
+ * The pause shared by the page requests of one run: once Strava throttles
+ * one request the others would hit the same limit, so nobody fetches before
+ * `resumeAt`.
+ */
+export interface Throttle {
+	resumeAt: number;
+}
+
+/**
+ * Fetch an activity page, waiting out Strava's rate limit: a 429 pauses
+ * everything sharing `throttle` for Strava's Retry-After, then the request
+ * is retried - up to {@link MAX_THROTTLE_RETRIES} times, after which the 429
+ * is returned like any other response.
+ */
+async function fetchActivityPage(
+	url: string,
+	throttle: Throttle,
+	signal?: AbortSignal,
+	onProgress?: ProgressCallback,
+): Promise<Response> {
+	for (let attempt = 0; ; attempt++) {
+		const wait = throttle.resumeAt - Date.now();
+		if (wait > 0) await sleep(wait, signal);
+		const res = await fetch(url, { method: 'GET', credentials: 'same-origin', redirect: 'follow', signal });
+		if (res.status !== 429 || attempt >= MAX_THROTTLE_RETRIES) return res;
+		const delayMs = retryDelayMs(res, attempt, THROTTLE_BACKOFF_MS);
+		throttle.resumeAt = Math.max(throttle.resumeAt, Date.now() + delayMs);
+		onProgress?.({ stage: 'throttled', seconds: Math.ceil(delayMs / 1000) });
+	}
+}
 
 /**
  * Discover every media item attached to a given activity.
@@ -32,15 +69,15 @@ import type { ActivityRow, BulkResult, DownloadOptions, MediaRef } from './types
  * HTTP / network errors throw; the caller treats per-activity discovery
  * failures as recoverable.
  */
-export async function discoverMediaForActivity(activity: ActivityRow, signal?: AbortSignal): Promise<MediaRef[]> {
+export async function discoverMediaForActivity(
+	activity: ActivityRow,
+	signal?: AbortSignal,
+	throttle: Throttle = { resumeAt: 0 },
+	onProgress?: ProgressCallback,
+): Promise<MediaRef[]> {
 	const url = `/activities/${activity.id}`;
 	dbg('fetch', url);
-	const res = await fetch(url, {
-		method: 'GET',
-		credentials: 'same-origin',
-		redirect: 'follow',
-		signal,
-	});
+	const res = await fetchActivityPage(url, throttle, signal, onProgress);
 	dbg('  status', res.status, 'final url', res.url);
 	const html = await res.text();
 	dbg('  response bytes', html.length);
@@ -294,6 +331,7 @@ export async function downloadBulkPhotos(
 	const perActivityItems: MediaRef[][] = new Array<MediaRef[]>(activities.length);
 	const discoverConcurrency = Math.min(3, activities.length);
 	let discoverCursor = 0;
+	const throttle: Throttle = { resumeAt: 0 };
 	let discovered = 0;
 	await Promise.all(
 		Array.from({ length: discoverConcurrency }, async () => {
@@ -302,7 +340,7 @@ export async function downloadBulkPhotos(
 				const i = discoverCursor++;
 				const activity = activities[i]!;
 				try {
-					const items = (await discoverMediaForActivity(activity, signal)).filter(
+					const items = (await discoverMediaForActivity(activity, signal, throttle, onProgress)).filter(
 						(m) => m.mediaType === 'photo' || includeVideos,
 					);
 					perActivityItems[i] = items;

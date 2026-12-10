@@ -67,6 +67,15 @@
 	"buildingZip": {
 		"message": "Tworzenie zip…"
 	},
+	"rateLimited": {
+		"message": "Strava ogranicza żądania - ponowna próba za $SECONDS$ s…",
+		"placeholders": {
+			"seconds": {
+				"content": "$1",
+				"example": "10"
+			}
+		}
+	},
 	"savedPhotos": {
 		"message": "Zapisano $COUNT$ zdjęć z $ACTIVITIES$ aktywności.",
 		"placeholders": {
