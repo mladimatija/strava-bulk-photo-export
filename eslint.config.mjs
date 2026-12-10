@@ -78,10 +78,10 @@ export default tseslint.config(
 		},
 	},
 
-	// Node.js build scripts (clean, build-icons, build-i18n). No type info is
-	// involved; these are pure Node ESM.
+	// Node.js build scripts (clean, build-icons, build-i18n) and the tests of
+	// them. No type info is involved; these are pure Node ESM.
 	{
-		files: ['scripts/**/*.js', 'eslint.config.mjs'],
+		files: ['scripts/**/*.js', 'tests/**/*.mjs', 'eslint.config.mjs'],
 		languageOptions: {
 			ecmaVersion: 'latest',
 			sourceType: 'module',
