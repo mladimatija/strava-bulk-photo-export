@@ -30,63 +30,78 @@ interface SavedEntry {
 
 type SavedMap = Record<string, SavedEntry>;
 
-interface StoredShape {
-	[STORAGE_KEY]?: SavedMap;
-}
-
 /** True iff `chrome.storage.local` is available in the current context. */
 function storageAvailable(): boolean {
 	return typeof chrome !== 'undefined' && chrome.storage?.local !== undefined;
 }
 
 /**
- * Load the set of mediaIds that previous runs successfully saved.
- * Prunes stale entries inline so the map can't grow forever. Returns
- * an empty Set when chrome.storage is unavailable (tests, dev, an
- * unexpected permission failure) - the downloader treats that as
- * "nothing previously saved" and runs as before.
+ * Narrow an untrusted stored value to the entries that are well-formed and
+ * younger than the TTL. Anything else - a value another version wrote, a
+ * hand-edited store - counts as not saved rather than breaking the run.
+ */
+export function parseSavedMap(value: unknown, now: number): SavedMap {
+	const map: SavedMap = {};
+	if (typeof value !== 'object' || value === null) return map;
+	for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
+		if (typeof entry !== 'object' || entry === null) continue;
+		const { savedAt, activityId } = entry as Partial<SavedEntry>;
+		if (typeof savedAt !== 'number' || typeof activityId !== 'string') continue;
+		if (now - savedAt < ENTRY_TTL_MS) map[id] = { savedAt, activityId };
+	}
+	return map;
+}
+
+/**
+ * Load the set of mediaIds that previous runs successfully saved, leaving
+ * out stale and malformed entries (they are dropped from storage by the
+ * next write). Returns an empty Set when chrome.storage is unavailable
+ * (tests, dev, an unexpected permission failure) - the downloader treats
+ * that as "nothing previously saved" and runs as before.
  */
 export async function loadSavedMediaIds(): Promise<Set<string>> {
 	if (!storageAvailable()) return new Set();
 	try {
-		const got: StoredShape = await chrome.storage.local.get(STORAGE_KEY);
-		const map = got[STORAGE_KEY] ?? {};
-		const now = Date.now();
-		const fresh: SavedMap = {};
-		let dropped = 0;
-		for (const [id, entry] of Object.entries(map)) {
-			if (now - entry.savedAt < ENTRY_TTL_MS) {
-				fresh[id] = entry;
-			} else {
-				dropped++;
-			}
-		}
-		// Write back only if we actually dropped anything, to avoid a
-		// pointless write on every load.
-		if (dropped > 0) {
-			void chrome.storage.local.set({ [STORAGE_KEY]: fresh });
-		}
-		return new Set(Object.keys(fresh));
+		const got: Record<string, unknown> = await chrome.storage.local.get(STORAGE_KEY);
+		return new Set(Object.keys(parseSavedMap(got[STORAGE_KEY], Date.now())));
 	} catch {
 		return new Set();
 	}
+}
+
+/** The last queued write; each waits for the one before (see markMediaIdsSaved). */
+let writes: Promise<void> = Promise.resolve();
+
+/** Run `write` after this tab's earlier history writes, whether or not they succeeded. */
+function queued(write: () => Promise<void>): Promise<void> {
+	const done = writes.then(write);
+	// A failed write mustn't block the ones after it.
+	writes = done.catch(() => undefined);
+	return done;
 }
 
 /**
  * Record one or more mediaIds as successfully saved. Batched so a
  * 200-item bulk run does ONE storage write at the end instead of 200
  * mid-flight.
+ *
+ * Storage is re-read first, so a run finishing in another tab at the same
+ * time isn't overwritten, and the write queues behind this tab's earlier
+ * ones: two of them started moments apart would otherwise both read the old
+ * history, and the second would drop what the first recorded.
  */
 export async function markMediaIdsSaved(items: { mediaId: string; activityId: string }[]): Promise<void> {
 	if (items.length === 0 || !storageAvailable()) return;
 	try {
-		const got: StoredShape = await chrome.storage.local.get(STORAGE_KEY);
-		const map = got[STORAGE_KEY] ?? {};
-		const now = Date.now();
-		for (const item of items) {
-			map[item.mediaId] = { savedAt: now, activityId: item.activityId };
-		}
-		await chrome.storage.local.set({ [STORAGE_KEY]: map });
+		await queued(async () => {
+			const got: Record<string, unknown> = await chrome.storage.local.get(STORAGE_KEY);
+			const now = Date.now();
+			const map = parseSavedMap(got[STORAGE_KEY], now);
+			for (const item of items) {
+				map[item.mediaId] = { savedAt: now, activityId: item.activityId };
+			}
+			await chrome.storage.local.set({ [STORAGE_KEY]: map });
+		});
 	} catch {
 		// Silent: if storage is unavailable, the run still completes -
 		// we just can't skip these items next time. Better than failing
@@ -102,7 +117,9 @@ export async function markMediaIdsSaved(items: { mediaId: string; activityId: st
 export async function resetSavedHistory(): Promise<void> {
 	if (!storageAvailable()) return;
 	try {
-		await chrome.storage.local.remove(STORAGE_KEY);
+		// After any write already queued, which would otherwise put the old
+		// history back.
+		await queued(() => chrome.storage.local.remove(STORAGE_KEY));
 	} catch {
 		/* silent */
 	}

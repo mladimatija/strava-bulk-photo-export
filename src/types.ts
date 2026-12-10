@@ -99,12 +99,15 @@ export interface BulkResult {
  *   - 'discovering' - fetching the activity HTML and parsing media URLs.
  *   - 'downloading' - emitted before the first fetch and after every fetch
  *     completion (success or fail) with a running counter over total items.
- *   - 'zipping'     - emitted once when fetches are done and JSZip starts
- *     assembling the archive.
+ *   - 'throttled'   - Strava answered HTTP 429; the run waits `seconds`
+ *     before asking again.
+ *   - 'zipping'     - emitted once when fetches are done and the zip is
+ *     being closed.
  */
 export type ProgressEvent =
 	| { stage: 'discovering'; completed: number; total: number }
 	| { stage: 'downloading'; completed: number; total: number }
+	| { stage: 'throttled'; seconds: number }
 	| { stage: 'zipping' };
 
 export type ProgressCallback = (event: ProgressEvent) => void;

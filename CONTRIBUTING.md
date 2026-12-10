@@ -32,7 +32,7 @@ Iterate with `npm run dev` for HMR, or `npm run build` then click the reload ico
 - `npm run format:check` - Prettier verification (use `npm run format` to fix).
 - `npm run type-check` - `tsc --noEmit` against the project tsconfig.
 
-CI runs the same three as separate jobs plus a build job and an E2E job. Run `npm run check` locally before pushing to avoid the CI ping-pong.
+CI runs the same three plus the unit tests (`npm run test:unit`) as steps of one **Check** job - all of them, even when an earlier one fails - and then builds and runs the Playwright E2E suite in a second job. Run `npm run check` locally before pushing to avoid the CI ping-pong.
 
 ## Running the tests
 
@@ -41,22 +41,24 @@ The Playwright suite is split into two projects: `e2e` (behaviour assertions) an
 ```bash
 npm run test:install     # one-time: install Playwright's bundled Chromium + system deps
 npm run build            # tests run against dist/, so always build first
+npm run test:unit        # unit tests (tests/unit), no build needed
 npm test                 # E2E behaviour assertions (tests/e2e/extension.spec.ts)
 npm run test:screenshots # regenerate docs/screenshots/* and docs/store/screenshot-*.png
 ```
 
 There are two fixtures: `tests/fixtures/strava-training.html` (a stripped-down activities table with five rows) and `tests/fixtures/strava-activity.html` (a fuller replica of `/activities/<id>` with sidenav, heading, photo strip, weather block, and stats column). Tests opt into the activity fixture via `test.use({ fixtureKind: 'activity' })`; the default is `'training'`.
 
-### Headful Chromium and xvfb-run
+### Headless Chromium
 
-The fixture launches Chromium with `headless: false` because Chrome only loads extensions in headful mode - the old headless mode silently ignores `--load-extension`, and Chrome 137+ additionally requires `--disable-features=DisableLoadExtensionCommandLineSwitch` to permit the flag at all. On macOS and Windows that just means a visible browser window pops up while the suite runs. On Linux (including CI runners and headless dev VMs) you need a virtual display, so prefix the command with `xvfb-run`:
+The fixture launches Chromium's new headless mode (`channel: 'chromium'`), which loads extensions; Playwright's default headless shell silently ignores `--load-extension`. Chrome 137+ additionally requires `--disable-features=DisableLoadExtensionCommandLineSwitch` to permit the flag at all. No window opens and no display is needed, on Linux CI included. To watch the tests run, set `PWTEST_HEADED=1`:
 
 ```bash
-xvfb-run --auto-servernum npm test
-xvfb-run --auto-servernum npm run test:screenshots
+PWTEST_HEADED=1 npm test
 ```
 
-The `release.yml` workflow does this for you automatically; local Linux contributors need to do it manually.
+### Unit tests
+
+`npm run test:unit` runs `tests/unit/` under `node --test`. Node 24 strips TypeScript types itself, so there is no build step and no test framework to install. They cover the modules that need no browser: media discovery, EXIF, the HLS playlist parser, zip paths and the zip writer, the transfer store, retry timing, the saved history and the message files.
 
 ### Running against your installed Chrome stable
 
@@ -88,7 +90,7 @@ Use the bug report or feature request template (you'll be prompted on https://gi
 
 1. Fork → create a branch → push.
 2. Open the PR with the PR template filled in.
-3. CI runs `check` + `build` + the E2E and screenshot suites. Green is required for merge.
+3. CI runs `check`, the unit tests, and a build with the E2E suite. Green is required for merge.
 4. Reviews are usually within a few days; I do this on the side.
 5. Squash-merge on landing. Keep your branch's commit history clean if you can - it ends up in the squash message.
 
@@ -96,18 +98,47 @@ If your PR changes user-visible UI, regenerate the screenshots (`npm run test:sc
 
 ## Releases
 
-Releases are tagged `vMAJOR.MINOR.PATCH`. Pushing a tag triggers `release.yml`, which builds, runs `check` + the full Playwright suite, packages `dist/` as `strava-bulk-photo-export.zip`, and attaches it to a GitHub Release with auto-generated release notes.
+Releases are tagged `vMAJOR.MINOR.PATCH`. Pushing a tag triggers `release.yml`, which runs three jobs in turn. **Verify** refuses the tag unless it matches `package.json`'s version, `CHANGELOG.md` has an entry for that version and the tagged commit is on `main`, then runs `check`, the unit tests and the e2e suite. **Release** builds, packages `dist/` as `strava-bulk-photo-export.zip`, and attaches it to a GitHub Release whose description is that version's `CHANGELOG.md` section (cut out by `scripts/release-notes.js`), the zip's SHA-256 and GitHub's generated list of merged pull requests. **Store** uploads that same zip to the Chrome Web Store as a draft, if the repository has the credentials (below).
 
 `package.json.version` is the source of truth - `manifest.json.version` is overwritten at build time by `vite.config.ts` (a small `toChromeVersion()` helper strips SemVer prerelease suffixes so Chrome's manifest format stays happy), so don't edit it directly.
 
-To cut a release locally:
+To cut a release, bump the version inside the PR and tag only after it's merged - a pushed tag publishes a release, so it must point at reviewed code on `main`:
 
-```bash
-npm version patch    # or minor / major; bumps package.json
-git push --follow-tags
-```
+1. On the PR's branch, bump without tagging and commit it as `chore: bump version to X.Y.Z`:
 
-When you bump the version, also add (or extend) the matching dated entry in `CHANGELOG.md`. The convention in this repo is one entry per published version - the pre-release changes that build up between tags live in your PR descriptions and the squashed commit history, and roll up into a single `[X.Y.Z]` block when the tag goes out.
+   ```bash
+   npm version minor --no-git-tag-version   # or patch / major; bumps package.json + package-lock.json
+   ```
+
+   In the same commit, add `## [X.Y.Z] - YYYY-MM-DD` right under `## [Unreleased]` in `CHANGELOG.md` (the entries collected there become that version's), and if `PRIVACY.md` changed in this release, set its effective date.
+
+2. Let CI pass and merge the PR.
+3. Tag the merge commit on `main` and push just that tag:
+
+   ```bash
+   git switch main && git pull
+   git tag vX.Y.Z            # lightweight tag on the merge commit
+   git push origin vX.Y.Z    # triggers release.yml
+   ```
+
+4. Once `release.yml` has published the GitHub Release, get its `strava-bulk-photo-export.zip` into the Chrome Web Store: by hand through the dashboard, or - with the credentials below - `release.yml` has already uploaded it as a draft. Either way, update the listing texts, screenshots and privacy answers in the dashboard if the release changed them, then submit for review.
+
+### Release descriptions
+
+A release's description comes from `CHANGELOG.md`, so write the changelog entry for the reader of the release page. To fill in a release published before this was automated, or to refresh descriptions after correcting the changelog, run the **Release notes** workflow by hand (Actions → Release notes → Run workflow), for one tag or for all. It replaces the changelog block it wrote before and keeps everything else in a description.
+
+### Uploading to the Chrome Web Store from `release.yml` (optional)
+
+`scripts/upload-to-store.js` uploads the release zip through the [Chrome Web Store API](https://developer.chrome.com/docs/webstore/using-api) (V2). The script skips itself when the `CWS_SERVICE_ACCOUNT_KEY` secret isn't set, so forks and a repository without credentials are unaffected. The key is passed to that one step only, in a job that installs no dependencies and runs no third-party action. It signs in as a Google Cloud [service account](https://developer.chrome.com/docs/webstore/service-accounts), so there is no OAuth consent screen and no refresh token to expire. To turn it on:
+
+1. In a Google Cloud project, enable the Chrome Web Store API and create a service account (it needs no roles). In the Chrome Web Store Developer Dashboard, open the publisher's **Settings** page and add the service account's email address under **Service account**. Then create a JSON key for the service account.
+2. Add the whole JSON key file as the repository **secret** `CWS_SERVICE_ACCOUNT_KEY`.
+3. Add repository **variables** `CWS_PUBLISHER_ID` (Developer Dashboard → Publisher → Settings) and `CWS_EXTENSION_ID` (the item's 32-character id).
+4. Leave the variable `CWS_AUTO_PUBLISH` unset to upload a draft only. Set it to `true` to submit each upload for review straight away - only sensible for releases that change nothing in the listing.
+
+The store rejects an upload whose manifest version isn't higher than the published one, so re-running the workflow for the same tag fails at this step; the GitHub release is already published by then.
+
+Avoid `npm version` without `--no-git-tag-version` (it tags the bump commit on the branch) and `git push --follow-tags` (it pushes that tag, and so publishes a release, before the PR is merged).
 
 ## License
 

@@ -8,7 +8,7 @@ This directory follows Chrome's [extension i18n](https://developer.chrome.com/do
 
 The extension ships translations for every language [Strava itself supports](https://support.strava.com/hc/en-us/articles/216917337-Supported-Languages-on-Strava). Chrome picks the right one automatically based on the user's browser language; missing keys fall back to English (`default_locale`).
 
-Every non-English locale carries the full toolbar / status string set, not just `extensionName` + `extensionDescription`. If `chrome.i18n.getMessage` is unavailable at runtime for any reason (a known edge case with MV3 content scripts loaded via dynamic import), the typed `t()` helper in `src/i18n.ts` falls back to a baked-in English copy of every string, so the toolbar still renders rather than throwing.
+Every non-English locale carries the full toolbar / status string set, not just `extensionName` + `extensionDescription`. If `chrome.i18n.getMessage` is unavailable at runtime for any reason (a known edge case with MV3 content scripts loaded via dynamic import), the typed `t()` helper in `src/i18n.ts` falls back to an English copy of every string, so the toolbar still renders rather than throwing. That copy is `src/i18n-messages.ts`, generated from `en/messages.json`: run `npm run i18n` after changing the English messages (a unit test fails if you forget).
 
 | Code    | Language                                   | Coverage | Reviewed by a native speaker? |
 | ------- | ------------------------------------------ | -------- | ----------------------------- |
@@ -36,12 +36,15 @@ Every non-English locale carries the full toolbar / status string set, not just 
 2. Copy `_locales/en/messages.json` to `_locales/<code>/messages.json`.
 3. Translate each `message` value. Leave keys, `placeholders`, and `description` fields alone - those are not user-facing. The `$NAME$` tokens inside messages must stay verbatim; they get replaced at runtime with values like photo counts and ids.
 4. Test in Chrome: change your browser language (chrome://settings/languages → move your locale to the top), reload the extension, visit Strava's My Activities page, confirm the toolbar shows your translation.
-5. Add a row to the table above and open a PR.
+5. Set its `pluralLocale` message to the locale's BCP 47 tag - the folder's name with `-` for `_` (`pt-BR`).
+6. Run `npm run test:unit`: it checks that the locale has every message, with the same placeholders as the English one.
+7. Add a row to the table above and open a PR.
 
-If a string is missing from a locale's `messages.json`, Chrome falls back to the default locale (English), so it's safe to ship partial translations or drop a key while a translation is being rewritten.
+If a string is missing from a locale's `messages.json`, Chrome falls back to the default locale (English) at runtime - but the unit tests require every locale to have every message, so that a new string isn't forgotten in fourteen places.
 
 ## Conventions
 
+- **Counts.** A message about a number of things can have a `<key>One` variant for counts the language treats as singular (`savedPhotosSingle` / `savedPhotosSingleOne`: "Saved 3 photos." / "Saved 1 photo."). `Intl.PluralRules` for the locale's `pluralLocale` decides which is used. Chrome's i18n has no plural support of its own, so there are only these two forms: in a language with more (Czech, Polish, Russian), word the `<key>` form so it reads right for every count that isn't "one" - "Uloženo fotek: 3." - and in a language without plurals, give both the same text.
 - **Sentence case**, not Title Case, for buttons and labels - matches both Strava and Chrome extension conventions.
 - **Keep `Ko-fi` as a proper noun.** It is not translatable.
 - **HTTP errors stay in English.** The `$REASON$` placeholder in `savedWithSkips` and `downloadFailed` carries values like `HTTP 404` or `Network error` that we surface verbatim - don't translate the surrounding text in a way that breaks if the reason is English.

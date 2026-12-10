@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "將 Strava 活動中的照片批次匯出為單一 ZIP 檔案。在瀏覽器中本機執行。"
 	},
+	"pluralLocale": {
+		"message": "zh-TW"
+	},
 	"selectAllVisible": {
 		"message": "選擇所有可見項目"
 	},
@@ -38,6 +41,15 @@
 			}
 		}
 	},
+	"preparingDownloadsOne": {
+		"message": "正在準備 $COUNT$ 項活動…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"downloadingProgress": {
 		"message": "正在下載 $COMPLETED$ / $TOTAL$ 張照片…",
 		"placeholders": {
@@ -67,6 +79,15 @@
 	"buildingZip": {
 		"message": "正在建立 ZIP…"
 	},
+	"rateLimited": {
+		"message": "Strava 正在限制請求 - $SECONDS$ 秒後重試…",
+		"placeholders": {
+			"seconds": {
+				"content": "$1",
+				"example": "10"
+			}
+		}
+	},
 	"savedPhotos": {
 		"message": "已從 $ACTIVITIES$ 項活動中儲存 $COUNT$ 張照片。",
 		"placeholders": {
@@ -77,6 +98,24 @@
 			"activities": {
 				"content": "$2",
 				"example": "5"
+			}
+		}
+	},
+	"savedPhotosSingle": {
+		"message": "已儲存 $COUNT$ 張照片。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "已儲存 $COUNT$ 張照片。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -151,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "已儲存 $COUNT$ 張照片（已有 $SKIPPED$ 張）。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "已儲存 $COUNT$ 張照片（已有 $SKIPPED$ 張）。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}

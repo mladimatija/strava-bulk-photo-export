@@ -7,6 +7,10 @@
 		"message": "Bulk export photos (and optionally videos) from your Strava activities into a single zip. Runs locally in your browser.",
 		"description": "Short blurb shown in the Chrome Web Store listing. Stay under 132 characters."
 	},
+	"pluralLocale": {
+		"message": "en",
+		"description": "Not shown anywhere: the language these messages are written in, as a BCP 47 tag. Decides which counts take the singular wording of a message that has a '…One' variant. Must be the locale folder's name with '-' for '_'."
+	},
 	"selectAllVisible": {
 		"message": "Select all visible",
 		"description": "Label for the checkbox that toggles all photo-bearing rows on the current page."
@@ -41,6 +45,13 @@
 			"count": { "content": "$1", "example": "5" }
 		}
 	},
+	"preparingDownloadsOne": {
+		"message": "Preparing $COUNT$ activity…",
+		"description": "preparingDownloads for a count the language treats as singular.",
+		"placeholders": {
+			"count": { "content": "$1", "example": "3" }
+		}
+	},
 	"downloadingProgress": {
 		"message": "Downloading $COMPLETED$ / $TOTAL$ photos…",
 		"description": "Progress shown while a photos-only bulk download is in flight.",
@@ -61,6 +72,13 @@
 		"message": "Building zip…",
 		"description": "Final stage of a bulk download - photos are fetched, now JSZip is assembling them."
 	},
+	"rateLimited": {
+		"message": "Strava is limiting requests - retrying in $SECONDS$ s…",
+		"description": "Progress status while Strava has asked us to slow down (HTTP 429). The download continues automatically after the wait.",
+		"placeholders": {
+			"seconds": { "content": "$1", "example": "10" }
+		}
+	},
 	"savedPhotos": {
 		"message": "Saved $COUNT$ photos from $ACTIVITIES$ activities.",
 		"description": "Terminal success message after a photos-only run.",
@@ -69,8 +87,22 @@
 			"activities": { "content": "$2", "example": "5" }
 		}
 	},
+	"savedPhotosSingle": {
+		"message": "Saved $COUNT$ photos.",
+		"description": "Terminal status when the photos all came from one activity (a row's Photos button, or an activity page). Used for counts the language treats as plural.",
+		"placeholders": {
+			"count": { "content": "$1", "example": "3" }
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "Saved $COUNT$ photo.",
+		"description": "savedPhotosSingle for a count the language treats as singular.",
+		"placeholders": {
+			"count": { "content": "$1", "example": "3" }
+		}
+	},
 	"savedMedia": {
-		"message": "Saved $PHOTOS$ photos and $VIDEOS$ videos from $ACTIVITIES$ activities.",
+		"message": "Saved - photos: $PHOTOS$, videos: $VIDEOS$ (activities: $ACTIVITIES$).",
 		"description": "Terminal success message when a run includes both photos and videos.",
 		"placeholders": {
 			"photos": { "content": "$1", "example": "42" },
@@ -79,7 +111,7 @@
 		}
 	},
 	"savedWithSkips": {
-		"message": "Saved $OK$ items, skipped $FAILED$ ($REASON$)",
+		"message": "Saved $OK$, skipped $FAILED$ ($REASON$)",
 		"description": "Terminal partial-success message. REASON is the first failure reason verbatim. REASON may stay in English.",
 		"placeholders": {
 			"ok": { "content": "$1", "example": "42" },
@@ -121,6 +153,22 @@
 			"count": { "content": "$1", "example": "12" },
 			"activities": { "content": "$2", "example": "5" },
 			"skipped": { "content": "$3", "example": "47" }
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "Saved $COUNT$ photos ($SKIPPED$ already saved).",
+		"description": "savedPhotosSingle when some of the activity's items were skipped because an earlier run saved them.",
+		"placeholders": {
+			"count": { "content": "$1", "example": "3" },
+			"skipped": { "content": "$2", "example": "47" }
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "Saved $COUNT$ photo ($SKIPPED$ already saved).",
+		"description": "savedSingleWithSkipped for a count the language treats as singular.",
+		"placeholders": {
+			"count": { "content": "$1", "example": "3" },
+			"skipped": { "content": "$2", "example": "47" }
 		}
 	},
 	"allAlreadySaved": {

@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "Exportação em massa de fotos das suas atividades do Strava em um único arquivo ZIP. Funciona localmente no navegador."
 	},
+	"pluralLocale": {
+		"message": "pt-BR"
+	},
 	"selectAllVisible": {
 		"message": "Selecionar todas as visíveis"
 	},
@@ -38,6 +41,15 @@
 			}
 		}
 	},
+	"preparingDownloadsOne": {
+		"message": "Preparando $COUNT$ atividade…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"downloadingProgress": {
 		"message": "Baixando $COMPLETED$ / $TOTAL$ fotos…",
 		"placeholders": {
@@ -67,6 +79,15 @@
 	"buildingZip": {
 		"message": "Criando zip…"
 	},
+	"rateLimited": {
+		"message": "O Strava está limitando as solicitações - nova tentativa em $SECONDS$ s…",
+		"placeholders": {
+			"seconds": {
+				"content": "$1",
+				"example": "10"
+			}
+		}
+	},
 	"savedPhotos": {
 		"message": "$COUNT$ fotos salvas de $ACTIVITIES$ atividades.",
 		"placeholders": {
@@ -80,8 +101,26 @@
 			}
 		}
 	},
+	"savedPhotosSingle": {
+		"message": "$COUNT$ fotos salvas.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "$COUNT$ foto salva.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"savedMedia": {
-		"message": "$PHOTOS$ fotos e $VIDEOS$ vídeos salvos de $ACTIVITIES$ atividades.",
+		"message": "Salvo - fotos: $PHOTOS$, vídeos: $VIDEOS$ (atividades: $ACTIVITIES$).",
 		"placeholders": {
 			"photos": {
 				"content": "$1",
@@ -98,7 +137,7 @@
 		}
 	},
 	"savedWithSkips": {
-		"message": "$OK$ salvos, $FAILED$ ignorados ($REASON$)",
+		"message": "Salvos: $OK$, ignorados: $FAILED$ ($REASON$)",
 		"placeholders": {
 			"ok": {
 				"content": "$1",
@@ -151,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "$COUNT$ fotos salvas ($SKIPPED$ já salvas).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "$COUNT$ foto salva ($SKIPPED$ já salvas).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}

@@ -30,37 +30,27 @@
 // script polls with `sbpx-read-chunk` to stream the bytes back in pieces.
 // See {@link TRANSFERS} below.
 
-import piexif from 'piexifjs';
-
-// piexifjs ships types via `@types/piexifjs`, but the `ExifDict` interface is
-// nested under a `Piexif` namespace that can't be named directly with a
-// `verbatimModuleSyntax`-friendly named import (`export = Piexif` style).
-// Reaching for it via `Parameters<typeof piexif.dump>[0]` gives us the exact
-// same type back without dragging in a second import form.
-type ExifObject = Parameters<typeof piexif.dump>[0];
-
-interface PhotoMetadata {
-	lat?: number;
-	lng?: number;
-	caption?: string;
-	activityName?: string;
-	/**
-	 * ISO 8601 timestamp written into EXIF DateTimeOriginal +
-	 * DateTimeDigitized + 0th.DateTime. Per-photo created_at when Strava
-	 * exposes it; activity start time otherwise. See photo-downloader.ts
-	 * for the priority chain.
-	 */
-	dateTimeOriginal?: string;
-}
+import { injectExif, isJpeg, type PhotoMetadata } from './exif.ts';
+import { parseM3u8 } from './hls.ts';
+import { retryDelayMs, sleep } from './retry.ts';
+import { TransferStore } from './transfers.ts';
 
 interface FetchPhotoRequest {
 	type: 'sbpx-fetch-photo';
 	urlCandidates: string[];
 	metadata?: PhotoMetadata;
+	/** Names this fetch, so an `sbpx-abort` can stop it. */
+	requestId?: string;
 }
 interface FetchVideoRequest {
 	type: 'sbpx-fetch-video';
 	masterUrl: string;
+	requestId?: string;
+}
+/** Stop the fetch that was started with this `requestId` (the user clicked Cancel). */
+interface AbortRequest {
+	type: 'sbpx-abort';
+	requestId: string;
 }
 interface ReadChunkRequest {
 	type: 'sbpx-read-chunk';
@@ -71,7 +61,7 @@ interface ReleaseTransferRequest {
 	type: 'sbpx-release-transfer';
 	transferId: string;
 }
-type IncomingRequest = FetchPhotoRequest | FetchVideoRequest | ReadChunkRequest | ReleaseTransferRequest;
+type IncomingRequest = FetchPhotoRequest | FetchVideoRequest | ReadChunkRequest | ReleaseTransferRequest | AbortRequest;
 
 interface FetchPhotoInlineSuccess {
 	ok: true;
@@ -136,7 +126,11 @@ function isIncomingRequest(x: unknown): x is IncomingRequest {
 	if (typeof x !== 'object' || x === null) return false;
 	const t = (x as { type?: unknown }).type;
 	return (
-		t === 'sbpx-fetch-photo' || t === 'sbpx-fetch-video' || t === 'sbpx-read-chunk' || t === 'sbpx-release-transfer'
+		t === 'sbpx-fetch-photo' ||
+		t === 'sbpx-fetch-video' ||
+		t === 'sbpx-read-chunk' ||
+		t === 'sbpx-release-transfer' ||
+		t === 'sbpx-abort'
 	);
 }
 
@@ -151,10 +145,14 @@ chrome.runtime.onMessage.addListener((req: unknown, _sender, sendResponse: (resp
 		try {
 			switch (req.type) {
 				case 'sbpx-fetch-photo':
-					sendResponse(await handlePhotoFetch(req));
+					sendResponse(await abortable(req.requestId, (signal) => handlePhotoFetch(req, signal)));
 					return;
 				case 'sbpx-fetch-video':
-					sendResponse(await handleVideoFetch(req));
+					sendResponse(await abortable(req.requestId, (signal) => handleVideoFetch(req, signal)));
+					return;
+				case 'sbpx-abort':
+					IN_FLIGHT.get(req.requestId)?.abort();
+					sendResponse({ ok: true });
 					return;
 				case 'sbpx-read-chunk':
 					sendResponse(handleReadChunk(req));
@@ -171,6 +169,29 @@ chrome.runtime.onMessage.addListener((req: unknown, _sender, sendResponse: (resp
 	return true;
 });
 
+// ---------- Cancelling ----------
+
+/** The fetches under way that were given a `requestId`, each with the means to stop it. */
+const IN_FLIGHT = new Map<string, AbortController>();
+
+/**
+ * Run a fetch handler so that an `sbpx-abort` naming `requestId` stops it:
+ * its network requests are aborted and its waits cut short, instead of the
+ * worker downloading the rest of a video nobody is waiting for.
+ */
+async function abortable(
+	requestId: string | undefined,
+	run: (signal: AbortSignal) => Promise<ResponseEnvelope>,
+): Promise<ResponseEnvelope> {
+	const controller = new AbortController();
+	if (typeof requestId === 'string') IN_FLIGHT.set(requestId, controller);
+	try {
+		return await run(controller.signal);
+	} finally {
+		if (typeof requestId === 'string') IN_FLIGHT.delete(requestId);
+	}
+}
+
 // ---------- Chunked transfer state ----------
 
 /**
@@ -181,37 +202,7 @@ chrome.runtime.onMessage.addListener((req: unknown, _sender, sendResponse: (resp
  */
 const DEFAULT_CHUNK_SIZE = 24 * 1024 * 1024;
 
-/**
- * Lifetime of a held transfer after the SW hands out a `transferId`. Five
- * minutes is plenty for a content script to drain even a slow chunked
- * read; anything older is almost certainly leaked (content script gone /
- * tab closed) and we drop the bytes to keep the SW from growing without
- * bound across a long Strava session.
- */
-const TRANSFER_TTL_MS = 5 * 60 * 1000;
-
-interface HeldTransfer {
-	bytes: Uint8Array;
-	mimeType: string;
-	expiresAt: number;
-}
-
-const TRANSFERS = new Map<string, HeldTransfer>();
-
-/**
- * Total bytes currently held across all chunked transfers. Capped so that a
- * user with five tabs each downloading a 100 MiB video can't make the SW
- * working set blow past Chrome's MV3 termination threshold (~30-50 MiB on
- * lower-end devices). When the cap is hit, we refuse to stash a new transfer
- * and surface a clear, actionable error to the user.
- */
-const MAX_TRANSFER_BYTES = 64 * 1024 * 1024;
-
-function totalHeldBytes(): number {
-	let total = 0;
-	for (const t of TRANSFERS.values()) total += t.bytes.length;
-	return total;
-}
+const TRANSFERS = new TransferStore();
 
 /**
  * Allow tests to lower the chunk threshold so the chunked path can be
@@ -226,12 +217,35 @@ function getChunkSize(): number {
 	return typeof o === 'number' && o > 0 ? o : DEFAULT_CHUNK_SIZE;
 }
 
-function makeTransferId(): string {
-	// `crypto.randomUUID()` is available in the MV3 service-worker context
-	// (secure-origin extension page). 122 bits of entropy makes the id
-	// effectively unguessable, which matters: any tab on strava.com can call
-	// `sbpx-read-chunk` against any transferId.
-	return `sbpx_${crypto.randomUUID()}`;
+/** Said when the store stayed full for the whole wait. */
+const NO_ROOM: FetchFailure = {
+	ok: false,
+	error: 'Too many large downloads at once (other Strava tabs?). Wait for them to finish, then try again.',
+};
+
+/** How long a fetched payload waits for room in the store, and how often it looks. */
+const ROOM_WAIT_MS = 60_000;
+const ROOM_POLL_MS = 500;
+
+/**
+ * Hold `bytes` for the content script to drain, waiting for room if the
+ * store is full of other downloads' payloads (another tab's, usually).
+ * The wait happens here, with the bytes in hand: answering "busy" and having
+ * the content script ask again would download the whole file once more per
+ * attempt. Null if there is still no room after a minute.
+ */
+async function stashWhenRoom(bytes: Uint8Array, signal: AbortSignal): Promise<string | null> {
+	const deadline = Date.now() + ROOM_WAIT_MS;
+	for (;;) {
+		const transferId = TRANSFERS.stash(bytes);
+		if (transferId !== null) {
+			scheduleTransferGc();
+			return transferId;
+		}
+		if (Date.now() >= deadline) return null;
+		await sleep(ROOM_POLL_MS, signal);
+		signal.throwIfAborted();
+	}
 }
 
 /**
@@ -239,45 +253,31 @@ function makeTransferId(): string {
  * bytes fit in one message; otherwise stash them under a new transferId
  * for the content script to drain in chunks.
  */
-function buildPhotoResponse(
+async function buildPhotoResponse(
 	bytes: Uint8Array,
 	mimeType: string,
 	fetchedUrl: string,
-): FetchPhotoInlineSuccess | FetchPhotoChunkedSuccess | FetchFailure {
-	const chunkSize = getChunkSize();
-	if (bytes.length <= chunkSize) {
+	signal: AbortSignal,
+): Promise<FetchPhotoInlineSuccess | FetchPhotoChunkedSuccess | FetchFailure> {
+	if (bytes.length <= getChunkSize()) {
 		return { ok: true, kind: 'photo', inline: true, base64: bytesToBase64(bytes), mimeType, fetchedUrl };
 	}
-	if (totalHeldBytes() + bytes.length > MAX_TRANSFER_BYTES) {
-		return {
-			ok: false,
-			error: 'Too many concurrent large downloads. Wait for active downloads to finish, then try again.',
-		};
-	}
-	const transferId = makeTransferId();
-	TRANSFERS.set(transferId, { bytes, mimeType, expiresAt: Date.now() + TRANSFER_TTL_MS });
-	scheduleTransferGc();
+	const transferId = await stashWhenRoom(bytes, signal);
+	if (transferId === null) return NO_ROOM;
 	return { ok: true, kind: 'photo', inline: false, transferId, totalBytes: bytes.length, mimeType, fetchedUrl };
 }
 
-function buildVideoResponse(
+async function buildVideoResponse(
 	bytes: Uint8Array,
 	mimeType: string,
 	segmentCount: number,
-): FetchVideoInlineSuccess | FetchVideoChunkedSuccess | FetchFailure {
-	const chunkSize = getChunkSize();
-	if (bytes.length <= chunkSize) {
+	signal: AbortSignal,
+): Promise<FetchVideoInlineSuccess | FetchVideoChunkedSuccess | FetchFailure> {
+	if (bytes.length <= getChunkSize()) {
 		return { ok: true, kind: 'video', inline: true, base64: bytesToBase64(bytes), mimeType, segmentCount };
 	}
-	if (totalHeldBytes() + bytes.length > MAX_TRANSFER_BYTES) {
-		return {
-			ok: false,
-			error: 'Too many concurrent large downloads. Wait for active downloads to finish, then try again.',
-		};
-	}
-	const transferId = makeTransferId();
-	TRANSFERS.set(transferId, { bytes, mimeType, expiresAt: Date.now() + TRANSFER_TTL_MS });
-	scheduleTransferGc();
+	const transferId = await stashWhenRoom(bytes, signal);
+	if (transferId === null) return NO_ROOM;
 	return { ok: true, kind: 'video', inline: false, transferId, totalBytes: bytes.length, mimeType, segmentCount };
 }
 
@@ -291,87 +291,68 @@ function scheduleTransferGc(): void {
 	gcScheduled = true;
 	setTimeout(() => {
 		gcScheduled = false;
-		const now = Date.now();
-		for (const [id, t] of TRANSFERS) {
-			if (t.expiresAt <= now) TRANSFERS.delete(id);
-		}
+		TRANSFERS.prune();
 		if (TRANSFERS.size > 0) scheduleTransferGc();
 	}, 60 * 1000);
 }
 
 function handleReadChunk(req: ReadChunkRequest): ReadChunkSuccess | FetchFailure {
-	const transfer = TRANSFERS.get(req.transferId);
+	const chunk = TRANSFERS.read(req.transferId, req.offset, getChunkSize());
 	// MV3 service workers can be evicted between messages; when that happens
 	// mid-drain the held bytes are gone and the content script's only safe
 	// recovery is a full reload (the inline-or-stash decision was made by a
 	// now-dead SW instance, so re-asking for the same transferId can't work).
-	if (!transfer)
+	if (!chunk)
 		return {
 			ok: false,
 			error: 'Download transfer lost (extension service worker was restarted). Reload the page and try again.',
 		};
-	const chunkSize = getChunkSize();
-	const start = Math.max(0, req.offset);
-	const end = Math.min(start + chunkSize, transfer.bytes.length);
-	const slice = transfer.bytes.subarray(start, end);
-	const done = end >= transfer.bytes.length;
-	// Refresh TTL while the content script is actively draining.
-	transfer.expiresAt = Date.now() + TRANSFER_TTL_MS;
-	if (done) TRANSFERS.delete(req.transferId);
-	return { ok: true, base64: bytesToBase64(slice), done, nextOffset: end };
+	return { ok: true, base64: bytesToBase64(chunk.slice), done: chunk.done, nextOffset: chunk.nextOffset };
 }
 
 function handleReleaseTransfer(req: ReleaseTransferRequest): ReleaseSuccess {
-	TRANSFERS.delete(req.transferId);
+	TRANSFERS.release(req.transferId);
 	return { ok: true };
 }
 
 // ---------- Network helpers ----------
 
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /**
  * Retry on transient HTTP statuses (429 + 5xx) and network errors.
  * 4xx responses pass straight through so the caller can try the next
  * URL candidate (the bare → sized photo fallback relies on seeing 404s).
+ * An aborted `signal` ends it at once, with the fetch's AbortError.
  *
- * Defaults: one retry, 500 ms initial backoff (1 s on attempt 2).
+ * Defaults: one retry, after 500 ms - or after the response's Retry-After
+ * when it has one (1-60 s).
  */
 async function fetchWithRetry(
 	url: string,
-	init?: RequestInit,
+	signal: AbortSignal,
 	{ retries = 1, baseDelayMs = 500 }: { retries?: number; baseDelayMs?: number } = {},
 ): Promise<Response> {
-	let lastErr: unknown = null;
-	for (let attempt = 0; attempt <= retries; attempt++) {
+	for (let attempt = 0; ; attempt++) {
+		let delayMs = baseDelayMs * 2 ** attempt;
 		try {
-			const res = await fetch(url, init);
-			if (!res.ok && (res.status === 429 || res.status >= 500) && attempt < retries) {
-				await sleep(baseDelayMs * 2 ** attempt);
-				continue;
-			}
-			return res;
+			const res = await fetch(url, { credentials: 'omit', signal });
+			if (res.ok || (res.status !== 429 && res.status < 500) || attempt >= retries) return res;
+			// The CDN says when to come back: wait that long, not our guess.
+			delayMs = retryDelayMs(res, attempt, baseDelayMs);
 		} catch (e) {
-			lastErr = e;
-			if (attempt < retries) {
-				await sleep(baseDelayMs * 2 ** attempt);
-				continue;
-			}
-			throw e;
+			if (signal.aborted || attempt >= retries) throw e;
 		}
+		await sleep(delayMs, signal);
+		signal.throwIfAborted();
 	}
-	throw lastErr instanceof Error ? lastErr : new Error('fetch failed');
 }
 
 // ---------- Photo fetch ----------
 
-async function handlePhotoFetch(req: FetchPhotoRequest): Promise<ResponseEnvelope> {
+async function handlePhotoFetch(req: FetchPhotoRequest, signal: AbortSignal): Promise<ResponseEnvelope> {
 	let lastError = 'no candidates';
 	for (const url of req.urlCandidates) {
 		try {
-			const res = await fetchWithRetry(url, { credentials: 'omit' });
+			const res = await fetchWithRetry(url, signal);
 			if (!res.ok) {
 				lastError = `HTTP ${res.status}`;
 				continue;
@@ -390,16 +371,14 @@ async function handlePhotoFetch(req: FetchPhotoRequest): Promise<ResponseEnvelop
 			if (req.metadata && isJpeg(bytes.subarray(0, 3))) {
 				bytes = injectExif(bytes, req.metadata);
 			}
-			return buildPhotoResponse(bytes, mimeType, url);
+			return await buildPhotoResponse(bytes, mimeType, url, signal);
 		} catch (e) {
+			// Cancelled: the next candidate isn't wanted either.
+			if (signal.aborted) throw e;
 			lastError = e instanceof Error ? e.message : String(e);
 		}
 	}
 	return { ok: false, error: lastError };
-}
-
-function isJpeg(firstBytes: Uint8Array): boolean {
-	return firstBytes[0] === 0xff && firstBytes[1] === 0xd8 && firstBytes[2] === 0xff;
 }
 
 function guessMimeFromBytes(firstBytes: Uint8Array): string | null {
@@ -412,179 +391,11 @@ function guessMimeFromBytes(firstBytes: Uint8Array): string | null {
 	return null;
 }
 
-// ---------- EXIF injection ----------
-
-/**
- * Encode a Uint8Array as a "binary string" - one JS char per byte, every
- * char in 0x00-0xff. piexifjs operates on this representation internally.
- * Chunked so `String.fromCharCode(...big)` doesn't blow Chrome's argument-
- * count limit on multi-megabyte payloads.
- *
- * Memory note: this allocates a parts array of ~N/32k strings + the joined
- * full-length string + piexifjs's own copy, peaking at roughly 3x the input
- * size in transient memory. Acceptable for 4-8 MiB Strava JPEGs (24 MiB
- * peak); don't naively raise the inline chunk threshold without measuring
- * SW memory under load.
- */
-function bytesToBinaryString(bytes: Uint8Array): string {
-	const chunkSize = 0x8000;
-	const parts: string[] = [];
-	for (let i = 0; i < bytes.length; i += chunkSize) {
-		parts.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
-	}
-	return parts.join('');
-}
-
-/**
- * Reverse of {@link bytesToBinaryString}. piexifjs's output is a "binary
- * string" where each char *should* be 0x00-0xff, but in some Chrome SW
- * contexts an occasional code point lands above 0xff (UTF-16 quirk in
- * piexif's internal string concat path). We truncate to the low byte
- * via `& 0xff`, matching Node's `Buffer.from(s, 'binary')` semantics -
- * the original code threw here instead, but every observed high char
- * has had the correct byte value in its low half, so throwing was
- * losing valid EXIF writes to false alarms.
- */
-function binaryStringToBytes(s: string): Uint8Array<ArrayBuffer> {
-	const out = new Uint8Array(s.length);
-	for (let i = 0; i < s.length; i++) {
-		out[i] = s.charCodeAt(i) & 0xff;
-	}
-	return out;
-}
-
-/**
- * Convert an ISO 8601 timestamp to the EXIF DateTime string format
- * (`YYYY:MM:DD HH:MM:SS`). Accepts inputs with or without trailing `Z` /
- * timezone offset; the offset is dropped (EXIF has no TZ field). Returns
- * null if the input doesn't match the ISO date+time shape - the caller
- * skips the EXIF write in that case rather than emitting garbage.
- */
-function formatExifDate(iso: string): string | null {
-	const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(iso);
-	if (!m) return null;
-	return `${m[1]}:${m[2]}:${m[3]} ${m[4]}:${m[5]}:${m[6]}`;
-}
-
-/**
- * Inject GPS + caption + software/description EXIF into a JPEG. Returns
- * the rewritten bytes on success, or the original bytes if anything goes
- * wrong - we'd rather ship a photo without metadata than lose the photo
- * entirely.
- *
- * piexifjs operates on binary strings (one JS char per byte). We translate
- * to/from `Uint8Array` at the seam; the throw inside
- * {@link binaryStringToBytes} catches any piexifjs output with multibyte
- * chars and the surrounding try/catch falls back to the original bytes.
- */
-function injectExif(jpegBytes: Uint8Array<ArrayBuffer>, m: PhotoMetadata): Uint8Array<ArrayBuffer> {
-	try {
-		const zeroth: Record<number, unknown> = {};
-		zeroth[piexif.ImageIFD.Software] = 'Strava Bulk Photo Export';
-		// Caption goes into ImageDescription (broadly compatible). If we
-		// have an activity name AND a caption, prefer the caption since
-		// it's user-authored; otherwise fall back to the activity name.
-		// We need explicit emptiness checks (not `??`) because trimmed
-		// strings can be `''`, which is falsy but not nullish.
-		const captionTrimmed = m.caption?.trim() ?? '';
-		const activityNameTrimmed = m.activityName?.trim() ?? '';
-		const description = captionTrimmed !== '' ? captionTrimmed : activityNameTrimmed;
-		if (description !== '') {
-			// Cap to ~1 KB so an unusually long Strava caption (the field
-			// allows up to 2000 chars) can't produce an oversized
-			// ImageDescription EXIF tag that some downstream parsers handle
-			// poorly. ASCII captions truncate cleanly at the char boundary;
-			// the value isn't load-bearing for any downstream consumer.
-			zeroth[piexif.ImageIFD.ImageDescription] =
-				description.length > 1024 ? `${description.slice(0, 1021)}...` : description;
-		}
-
-		const exifObj: ExifObject = { '0th': zeroth };
-
-		// DateTime / DateTimeOriginal / DateTimeDigitized are all in the
-		// EXIF format `YYYY:MM:DD HH:MM:SS` (note colons in date, not
-		// hyphens). EXIF has no timezone field, so the format encodes
-		// "local clock time" - we strip any TZ suffix Strava put on the
-		// ISO string. Apple Photos / Lightroom both use these tags to
-		// drive the photo timeline, so writing them gets activity photos
-		// sorting by activity date instead of export date.
-		const exifDate = m.dateTimeOriginal ? formatExifDate(m.dateTimeOriginal) : null;
-		if (exifDate) {
-			zeroth[piexif.ImageIFD.DateTime] = exifDate;
-			exifObj.Exif = {
-				[piexif.ExifIFD.DateTimeOriginal]: exifDate,
-				[piexif.ExifIFD.DateTimeDigitized]: exifDate,
-			};
-		}
-
-		// Only build a GPS IFD if we actually have coords. Passing piexifjs
-		// an empty GPS object produces a malformed EXIF block on some inputs.
-		if (typeof m.lat === 'number' && typeof m.lng === 'number' && Number.isFinite(m.lat) && Number.isFinite(m.lng)) {
-			const gps: Record<number, unknown> = {};
-			gps[piexif.GPSIFD.GPSLatitudeRef] = m.lat >= 0 ? 'N' : 'S';
-			gps[piexif.GPSIFD.GPSLatitude] = piexif.GPSHelper.degToDmsRational(Math.abs(m.lat));
-			gps[piexif.GPSIFD.GPSLongitudeRef] = m.lng >= 0 ? 'E' : 'W';
-			gps[piexif.GPSIFD.GPSLongitude] = piexif.GPSHelper.degToDmsRational(Math.abs(m.lng));
-			exifObj.GPS = gps;
-		}
-
-		// Nothing useful to write? Don't bother round-tripping the bytes
-		if (Object.keys(zeroth).length === 1 && !exifObj.GPS && !exifObj.Exif) {
-			// Only the `Software` tag, which isn't worth a re-encode by itself.
-			return jpegBytes;
-		}
-
-		const exifBinary = piexif.dump(exifObj);
-		const jpegBinary = bytesToBinaryString(jpegBytes);
-		const newJpegBinary = piexif.insert(exifBinary, jpegBinary);
-		return binaryStringToBytes(newJpegBinary);
-	} catch {
-		return jpegBytes;
-	}
-}
-
 // ---------- HLS video fetch ----------
 
-async function handleVideoFetch(req: FetchVideoRequest): Promise<ResponseEnvelope> {
-	const { bytes, segmentCount } = await fetchHls(req.masterUrl);
-	return buildVideoResponse(bytes, 'video/mp2t', segmentCount);
-}
-
-interface ParsedM3u8 {
-	variants: { url: string; bandwidth: number }[];
-	segments: string[];
-}
-
-/**
- * Parse an `.m3u8` playlist. Returns a list of variant streams (if this
- * is a master playlist) or a list of segment URLs (if this is a media
- * playlist); typically one or the other is populated, not both.
- * Relative URLs are resolved against `baseUrl`.
- */
-function parseM3u8(text: string, baseUrl: string): ParsedM3u8 {
-	const variants: ParsedM3u8['variants'] = [];
-	const segments: string[] = [];
-	const lines = text.split(/\r?\n/);
-	for (let i = 0; i < lines.length; i++) {
-		const line = (lines[i] ?? '').trim();
-		if (!line) continue;
-		if (line.startsWith('#EXT-X-STREAM-INF')) {
-			const bwMatch = /BANDWIDTH=(\d+)/i.exec(line);
-			const target = (lines[i + 1] ?? '').trim();
-			if (target && !target.startsWith('#')) {
-				variants.push({
-					url: new URL(target, baseUrl).href,
-					bandwidth: bwMatch?.[1] ? Number(bwMatch[1]) : 0,
-				});
-			}
-		} else if (line.startsWith('#EXTINF')) {
-			const target = (lines[i + 1] ?? '').trim();
-			if (target && !target.startsWith('#')) {
-				segments.push(new URL(target, baseUrl).href);
-			}
-		}
-	}
-	return { variants, segments };
+async function handleVideoFetch(req: FetchVideoRequest, signal: AbortSignal): Promise<ResponseEnvelope> {
+	const { bytes, segmentCount } = await fetchHls(req.masterUrl, signal);
+	return await buildVideoResponse(bytes, 'video/mp2t', segmentCount, signal);
 }
 
 /**
@@ -598,8 +409,11 @@ function parseM3u8(text: string, baseUrl: string): ParsedM3u8 {
  * (VLC, mpv, QuickTime with the right extension) play this directly;
  * `ffmpeg -i out.ts -c copy out.mp4` is a lossless remux to MP4.
  */
-async function fetchHls(initialUrl: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; segmentCount: number }> {
-	const firstRes = await fetchWithRetry(initialUrl, { credentials: 'omit' });
+async function fetchHls(
+	initialUrl: string,
+	signal: AbortSignal,
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; segmentCount: number }> {
+	const firstRes = await fetchWithRetry(initialUrl, signal);
 	if (!firstRes.ok) throw new Error(`HTTP ${firstRes.status}`);
 	const firstText = await firstRes.text();
 	let parsed = parseM3u8(firstText, initialUrl);
@@ -607,7 +421,7 @@ async function fetchHls(initialUrl: string): Promise<{ bytes: Uint8Array<ArrayBu
 	if (parsed.variants.length > 0 && parsed.segments.length === 0) {
 		// Master playlist - resolve to a media playlist.
 		const best = parsed.variants.reduce((a, b) => (a.bandwidth >= b.bandwidth ? a : b));
-		const mediaRes = await fetchWithRetry(best.url, { credentials: 'omit' });
+		const mediaRes = await fetchWithRetry(best.url, signal);
 		if (!mediaRes.ok) throw new Error(`HTTP ${mediaRes.status}`);
 		const mediaText = await mediaRes.text();
 		parsed = parseM3u8(mediaText, best.url);
@@ -626,18 +440,33 @@ async function fetchHls(initialUrl: string): Promise<{ bytes: Uint8Array<ArrayBu
 	const chunks: Uint8Array[] = new Array<Uint8Array>(totalSegments);
 	const segmentConcurrency = Math.min(4, totalSegments);
 	let segmentCursor = 0;
-	await Promise.all(
-		Array.from({ length: segmentConcurrency }, async () => {
-			while (segmentCursor < totalSegments) {
-				const i = segmentCursor++;
-				const url = parsed.segments[i]!;
-				const res = await fetchWithRetry(url, { credentials: 'omit' });
-				if (!res.ok) throw new Error(`segment HTTP ${res.status}`);
-				const buf = await res.arrayBuffer();
-				chunks[i] = new Uint8Array(buf);
-			}
-		}),
-	);
+	// One failed segment fails the video, so the other workers' requests are
+	// stopped with it rather than left to fetch the rest for nothing. `group`
+	// also ends when the caller's signal does.
+	const group = new AbortController();
+	const onAbort = (): void => group.abort(signal.reason);
+	signal.addEventListener('abort', onAbort, { once: true });
+	if (signal.aborted) onAbort();
+	try {
+		await Promise.all(
+			Array.from({ length: segmentConcurrency }, async () => {
+				while (segmentCursor < totalSegments) {
+					group.signal.throwIfAborted();
+					const i = segmentCursor++;
+					const url = parsed.segments[i]!;
+					const res = await fetchWithRetry(url, group.signal);
+					if (!res.ok) throw new Error(`segment HTTP ${res.status}`);
+					const buf = await res.arrayBuffer();
+					chunks[i] = new Uint8Array(buf);
+				}
+			}),
+		);
+	} catch (e) {
+		group.abort();
+		throw e;
+	} finally {
+		signal.removeEventListener('abort', onAbort);
+	}
 	let total = 0;
 	for (const c of chunks) total += c.byteLength;
 	const merged = new Uint8Array(total);

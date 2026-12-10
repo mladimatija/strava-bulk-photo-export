@@ -20,8 +20,8 @@
 // interlock, and `STATE.includeVideos` toggle.
 
 import { downloadBulkPhotos, type BulkResultDetailed } from './photo-downloader.ts';
-import { KOFI_IMAGE } from './kofi-asset.ts';
-import { t } from './i18n.ts';
+import KOFI_IMAGE from './kofi.png?inline';
+import { t, tn } from './i18n.ts';
 import type { ActivityRow, StatusKind } from './types.ts';
 
 const KOFI_URL = 'https://ko-fi.com/D1D51ZGOQK';
@@ -157,6 +157,9 @@ function makeRowCheckbox(a: ActivityRow): HTMLInputElement {
 	cb.type = 'checkbox';
 	cb.className = 'sbpx-row-cb';
 	cb.title = t('photoButtonTitle');
+	// A screen reader would otherwise read out a column of identical
+	// checkboxes; name each after its activity.
+	cb.setAttribute('aria-label', `${t('photoButtonTitle')}: ${a.name}`);
 	cb.checked = STATE.selected.has(a.id);
 	cb.addEventListener('change', () => {
 		if (cb.checked) STATE.selected.add(a.id);
@@ -175,6 +178,7 @@ function makeRowButton(a: ActivityRow): HTMLButtonElement {
 	btn.className = 'sbpx-btn sbpx-btn-primary sbpx-btn-row';
 	btn.textContent = t('photoButton');
 	btn.title = t('photoButtonTitle');
+	btn.setAttribute('aria-label', `${t('photoButtonTitle')}: ${a.name}`);
 	btn.addEventListener('click', async (e: MouseEvent) => {
 		e.preventDefault();
 		e.stopPropagation();
@@ -378,20 +382,23 @@ function buildToolbar(mode: ToolbarMode): HTMLDivElement {
 	// shows them once a discovering / downloading event arrives, and the
 	// finally block hides them on terminal state.
 	const statusHtml = `<span class="sbpx-tool sbpx-status" data-role="status">
-        <span class="sbpx-spinner" data-role="spinner" hidden></span>
-        <span class="sbpx-progress" data-role="progress" hidden>
+        <span class="sbpx-spinner" data-role="spinner" aria-hidden="true" hidden></span>
+        <span class="sbpx-progress" data-role="progress" aria-hidden="true" hidden>
           <span class="sbpx-progress-bar" data-role="progress-bar"></span>
         </span>
         <span class="sbpx-status-text" data-role="status-text"></span>
       </span>`;
+	// What screen readers hear of the status line (see announce()). Outside
+	// the status element, which is hidden while it has nothing to show.
+	const announceHtml = '<span class="sbpx-sr-only" role="status" data-role="announce"></span>';
 	const spacerHtml = '<span class="sbpx-spacer"></span>';
 	const kofiHtml = `<a class="sbpx-kofi" href="${KOFI_URL}" target="_blank" rel="noopener" title="${koFiLabel}">
         <img src="${KOFI_IMAGE}" alt="${koFiLabel}" />
       </a>`;
 	toolbar.innerHTML =
 		mode === 'list'
-			? `${selectAllHtml}${includeVideosHtml}${forceFreshHtml}${bulkBtnHtml}${cancelBtnHtml}${countHtml}${statusHtml}${spacerHtml}${kofiHtml}`
-			: `${bulkBtnHtml}${cancelBtnHtml}${includeVideosHtml}${forceFreshHtml}${spacerHtml}${statusHtml}`;
+			? `${selectAllHtml}${includeVideosHtml}${forceFreshHtml}${bulkBtnHtml}${cancelBtnHtml}${countHtml}${statusHtml}${spacerHtml}${kofiHtml}${announceHtml}`
+			: `${bulkBtnHtml}${cancelBtnHtml}${includeVideosHtml}${forceFreshHtml}${spacerHtml}${statusHtml}${announceHtml}`;
 
 	const selectAll = toolbar.querySelector<HTMLInputElement>('.sbpx-select-all-cb');
 	if (selectAll) {
@@ -552,6 +559,25 @@ function setStatus(text: string, kind: StatusKind = '', { spinner = false }: { s
 	textEl.textContent = text;
 	container.dataset.kind = kind;
 	spinnerEl.hidden = !spinner;
+	announce(text, spinner);
+}
+
+/** What the live region last said, digits aside (see {@link announce}). */
+let lastAnnounced = '';
+
+/**
+ * Tell screen readers what the status line says, through a visually hidden
+ * live region: results, errors and "Cancelled." were otherwise silent.
+ * Progress (`running`) is announced when its wording changes, not on every
+ * count - "Downloading 1 / 120 photos…" once, rather than a hundred and
+ * twenty times.
+ */
+function announce(text: string, running: boolean): void {
+	if (!STATE.toolbar) return;
+	const shape = text.replace(/\d+/g, '#');
+	if (running && shape === lastAnnounced) return;
+	lastAnnounced = shape;
+	STATE.toolbar.querySelector<HTMLElement>('[data-role="announce"]')!.textContent = text;
 }
 
 /**
@@ -630,7 +656,7 @@ async function runPhotoDownload(activities: ActivityRow[]): Promise<void> {
 	STATE.busy = true;
 	STATE.currentRun = controller;
 	renderToolbarCounts();
-	setStatus(t('preparingDownloads', String(activities.length)), 'info', { spinner: true });
+	setStatus(tn('preparingDownloads', activities.length), 'info', { spinner: true });
 	try {
 		const result = await downloadBulkPhotos(activities, {
 			includeVideos,
@@ -638,13 +664,16 @@ async function runPhotoDownload(activities: ActivityRow[]): Promise<void> {
 			forceFresh: STATE.forceFresh,
 			onProgress: (ev) => {
 				if (ev.stage === 'discovering') {
-					setStatus(t('preparingDownloads', String(ev.total)), 'info', { spinner: true });
+					setStatus(tn('preparingDownloads', ev.total), 'info', { spinner: true });
 					setProgress(ev.total > 0 ? ev.completed / ev.total : null);
 				} else if (ev.stage === 'downloading') {
 					// Use the more general "items" copy when videos may be in the mix.
 					const key = includeVideos ? 'downloadingProgressMedia' : 'downloadingProgress';
 					setStatus(t(key, [String(ev.completed), String(ev.total)]), 'info', { spinner: true });
 					setProgress(ev.total > 0 ? ev.completed / ev.total : null);
+				} else if (ev.stage === 'throttled') {
+					// Strava asked us to slow down; the bar stays where it was.
+					setStatus(t('rateLimited', String(ev.seconds)), 'info', { spinner: true });
 				} else if (ev.stage === 'zipping') {
 					setStatus(t('buildingZip'), 'info', { spinner: true });
 					// Zipping is indeterminate - drop the bar back to the spinner-only state.
@@ -674,12 +703,16 @@ async function runPhotoDownload(activities: ActivityRow[]): Promise<void> {
  * Pick the terminal status copy for a finished bulk run.
  *
  * Priority order (highest first):
- *   1. Some failed   → "Saved N items, skipped M (reason)" (warn)
+ *   1. Some failed   → "Saved N, skipped M (reason)" (warn)
  *   2. Nothing found AND nothing in history → "No photos/items found" (warn)
  *   3. Nothing found BUT skipped from history → "Nothing new to save" (ok)
- *   4. Videos in the mix → "Saved P photos and V videos…" (ok)
+ *   4. Videos in the mix → "Saved - photos: P, videos: V (activities: M)." (ok)
  *   5. Skipped from history, no videos → "Saved N photos … (M already saved)" (ok)
  *   6. Default → "Saved N photos from M activities." (ok)
+ *
+ * 5 and 6 drop "from M activities" when M is 1, and word the count in the
+ * singular where the language has one. 4 lists its counts after labels, so
+ * it reads right whatever they are.
  *
  * The videos branch wins over the skipped-from-history branch on purpose - a
  * run that pulled both videos and skipped items needs the kind-accurate
@@ -706,12 +739,20 @@ function statusForResult(result: BulkResultDetailed, includeVideos: boolean): { 
 			kind: 'ok',
 		};
 	}
+	// From one activity - a row's Photos button, or an activity page - the
+	// message counts photos only, in the singular when there is one:
+	// "Saved 1 photo.", not "Saved 1 photos from 1 activities."
+	const single = result.activities === 1;
 	if (result.skippedHistory > 0) {
+		const skipped = String(result.skippedHistory);
 		return {
-			text: t('savedWithSkippedHistory', [String(result.ok), String(result.activities), String(result.skippedHistory)]),
+			text: single
+				? tn('savedSingleWithSkipped', result.ok, [skipped])
+				: t('savedWithSkippedHistory', [String(result.ok), String(result.activities), skipped]),
 			kind: 'ok',
 		};
 	}
+	if (single) return { text: tn('savedPhotosSingle', result.photos), kind: 'ok' };
 	return { text: t('savedPhotos', [String(result.photos), String(result.activities)]), kind: 'ok' };
 }
 
@@ -727,9 +768,8 @@ async function handleBulkClick(): Promise<void> {
 // ---------- Boot + observer ----------
 
 function tick(): void {
-	// Prefer the single-activity flow when we're on `/activities/<id>` AND
-	// the page has photo thumbnails. Falls through to list mode (or no-op)
-	// otherwise.
+	// The single-activity flow when we're on `/activities/<id>` AND the page
+	// has photo thumbnails; nothing at all on an activity page without them.
 	const singleActivity = parseSingleActivityFromPage();
 	const singleAnchor = singleActivity ? findSinglePageAnchor() : null;
 	if (singleActivity && singleAnchor) {
@@ -737,6 +777,10 @@ function tick(): void {
 		renderToolbarCounts();
 		return;
 	}
+	// An activity page is never a list, with or without photos: its segment
+	// and lap tables link to `/activities/…` too, and must not be taken for
+	// the activities table and given checkboxes and a toolbar.
+	if (singleActivity) return;
 
 	const table = findActivitiesTable();
 	if (!table) return;
@@ -747,62 +791,85 @@ function tick(): void {
 	renderToolbarCounts();
 }
 
-/**
- * Run `tick()` at most once per debounce window, suppressing both rapid
- * bursts (Strava's React re-rendering 100 rows in one frame) and re-entrant
- * fires triggered by our own injection. When the user has another Strava
- * extension active (notably Strava Bulk GPX, which shares the activities
- * table with us), the cross-talk between the two extensions' observers used
- * to drive `tick()` once per frame indefinitely - tightening the schedule
- * here is the cheap, local fix.
- */
-const OBSERVER_DEBOUNCE_MS = 100;
-let scheduledTick: ReturnType<typeof setTimeout> | null = null;
-let mutatingSelf = 0;
+const ISSUES_URL = 'https://github.com/mladimatija/strava-bulk-photo-export/issues';
 
-function scheduleTick(): void {
-	if (scheduledTick !== null) return;
-	scheduledTick = setTimeout(() => {
-		scheduledTick = null;
-		// Increment around tick() so any DOM writes the injection helpers
-		// make won't re-trigger the observer's queue.
-		mutatingSelf++;
-		try {
-			tick();
-		} finally {
-			mutatingSelf--;
-		}
-	}, OBSERVER_DEBOUNCE_MS);
+/** How long after load to wait for Strava's list before noting that it never came. */
+const TABLE_WAIT_MS = 10_000;
+
+/**
+ * Everything on the list page hangs off Strava's markup - a table with
+ * activity links - and when Strava changes it, the toolbar simply never
+ * appears. Say so in the console once, so that "the extension stopped
+ * working" comes with something to report. (A list with no activities has
+ * no table either; the note says as much.) Only for My Activities: an
+ * activity page without photos, or a profile page, has nothing to add
+ * controls to and nothing wrong with it.
+ */
+function warnIfNoTable(): void {
+	if (!location.pathname.startsWith('/athlete/training')) return;
+	if (STATE.toolbar || findActivitiesTable()) return;
+	console.warn(
+		`[Strava Bulk Photo Export] No activity table found on this page, so there is nothing to add photo controls to. ` +
+			`If your activities are listed and the toolbar is missing, Strava's page has probably changed - please report it at ${ISSUES_URL}`,
+	);
 }
+
+/** On an activity page, stop looking for photos this long after load. */
+const GIVE_UP_MS = 30_000;
 
 function start(): void {
 	// Initial mount: paint the toolbar + per-row controls before the user
 	// gets a chance to interact.
-	mutatingSelf++;
-	try {
-		tick();
-	} finally {
-		mutatingSelf--;
-	}
+	tick();
+	window.setTimeout(warnIfNoTable, TABLE_WAIT_MS);
 
 	// Strava's React reflows the table on every search / sort / pagination.
 	// A single observer on the body handles all of it; the injection helpers
-	// are idempotent. The two safeguards that actually matter for perf are
-	// the 100 ms debounce in scheduleTick() and the `mutatingSelf` guard
-	// below; an earlier version of this observer also tried to filter
-	// mutation records by inspecting `record.target.closest('table')`, but
-	// that mishandled the very first re-render (Strava appends the <table>
-	// to a <div> - closest() walks UP from the div, never finds the table)
-	// and dropped the mutations that would inject our row buttons. Drop the
-	// filter; the debounce alone keeps the tick rate sane.
-	const obs = new MutationObserver(() => {
-		// Drop the batch if we're the ones writing to the DOM. Without
-		// this, the very mutations we cause in tick() would re-arm the
-		// debounced callback in a loop.
-		if (mutatingSelf > 0) return;
-		scheduleTick();
+	// are idempotent. Three things keep it from doing needless work:
+	//
+	//   - One re-render is a burst of mutations, so they're coalesced into a
+	//     single tick on the next frame.
+	//   - Our own toolbar updates (the status line changes with every file of
+	//     a download) are none of Strava's doing and don't schedule one.
+	//   - What a tick itself writes - cells, checkboxes, the toolbar - is
+	//     taken off the observer's queue before it's delivered. A flag set
+	//     around tick() can't do that: the records are delivered after tick()
+	//     has returned and cleared it. Without this, every tick that changed
+	//     something scheduled another, and with Strava Bulk GPX also on the
+	//     page (it shares the table with us) each extension's writes kept the
+	//     other's observer going.
+	let scheduled = false;
+	const obs = new MutationObserver((records) => {
+		if (scheduled) return;
+		const toolbar = STATE.toolbar;
+		if (toolbar && records.every((r) => toolbar.contains(r.target))) return;
+		scheduled = true;
+		requestAnimationFrame(() => {
+			scheduled = false;
+			tick();
+			obs.takeRecords();
+		});
 	});
 	obs.observe(document.body, { childList: true, subtree: true });
+
+	// Most activity pages have no photos and never get a toolbar, while
+	// their maps and charts keep mutating the page for as long as it's open.
+	// Photos are part of the page Strava serves, so if none have shown up by
+	// now, none will: stop watching. A mounted toolbar keeps the observer,
+	// which puts it back should Strava's re-rendering drop it.
+	if (parseSingleActivityFromPage()) {
+		const giveUp = (): void => {
+			if (STATE.toolbar) return;
+			// A tab that has been in the background hasn't had its turn: no
+			// frame was drawn, so no tick has run. Count from when it's shown.
+			if (document.hidden) {
+				document.addEventListener('visibilitychange', () => window.setTimeout(giveUp, GIVE_UP_MS), { once: true });
+				return;
+			}
+			obs.disconnect();
+		};
+		window.setTimeout(giveUp, GIVE_UP_MS);
+	}
 }
 
 if (document.readyState === 'loading') {

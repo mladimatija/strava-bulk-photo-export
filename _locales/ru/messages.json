@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "Массовый экспорт фотографий из ваших активностей Strava в один ZIP-файл. Работает локально в браузере."
 	},
+	"pluralLocale": {
+		"message": "ru"
+	},
 	"selectAllVisible": {
 		"message": "Выбрать все видимые"
 	},
@@ -38,6 +41,15 @@
 			}
 		}
 	},
+	"preparingDownloadsOne": {
+		"message": "Подготовка тренировок: $COUNT$…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"downloadingProgress": {
 		"message": "Загрузка $COMPLETED$ / $TOTAL$ фото…",
 		"placeholders": {
@@ -67,6 +79,15 @@
 	"buildingZip": {
 		"message": "Создание zip…"
 	},
+	"rateLimited": {
+		"message": "Strava ограничивает запросы - повтор через $SECONDS$ с…",
+		"placeholders": {
+			"seconds": {
+				"content": "$1",
+				"example": "10"
+			}
+		}
+	},
 	"savedPhotos": {
 		"message": "Сохранено $COUNT$ фото из $ACTIVITIES$ тренировок.",
 		"placeholders": {
@@ -80,8 +101,26 @@
 			}
 		}
 	},
+	"savedPhotosSingle": {
+		"message": "Сохранено фото: $COUNT$.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "Сохранено фото: $COUNT$.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"savedMedia": {
-		"message": "Сохранено $PHOTOS$ фото и $VIDEOS$ видео из $ACTIVITIES$ тренировок.",
+		"message": "Сохранено - фото: $PHOTOS$, видео: $VIDEOS$ (тренировок: $ACTIVITIES$).",
 		"placeholders": {
 			"photos": {
 				"content": "$1",
@@ -151,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "Сохранено фото: $COUNT$ (уже сохранено: $SKIPPED$).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "Сохранено фото: $COUNT$ (уже сохранено: $SKIPPED$).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}

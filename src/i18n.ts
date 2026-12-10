@@ -18,88 +18,19 @@
  * isolated content-script world. Without a fallback, the toolbar throws
  * `Cannot read properties of undefined (reading 'getMessage')` at mount.
  *
- * The map below mirrors `_locales/en/messages.json` and is used only when
- * the live `chrome.i18n` lookup fails. Substitutions follow the same `$1`,
- * `$2`, ... syntax Chrome's i18n placeholders compile to.
+ * `i18n-messages.ts` holds that copy. It is generated from
+ * `_locales/en/messages.json` (`npm run i18n`), so the two can't drift, and
+ * is used only when the live `chrome.i18n` lookup fails. Substitutions
+ * follow the same `$1`, `$2`, ... syntax Chrome's i18n placeholders compile
+ * to.
  *
  * See `_locales/en/messages.json` for the source-of-truth string set.
  */
 
-export type MessageKey =
-	| 'extensionName'
-	| 'extensionDescription'
-	| 'selectAllVisible'
-	| 'includeVideos'
-	| 'downloadSelected'
-	| 'selectedCount'
-	| 'photoButton'
-	| 'photoButtonTitle'
-	| 'preparingDownloads'
-	| 'downloadingProgress'
-	| 'downloadingProgressMedia'
-	| 'buildingZip'
-	| 'savedPhotos'
-	| 'savedMedia'
-	| 'savedWithSkips'
-	| 'noPhotosFound'
-	| 'noMediaFound'
-	| 'downloadFailed'
-	| 'cancel'
-	| 'cancelled'
-	| 'forceFresh'
-	| 'savedWithSkippedHistory'
-	| 'allAlreadySaved'
-	| 'optionsTitle'
-	| 'optionsTemplateLabel'
-	| 'optionsTemplateHelp'
-	| 'optionsTemplatePreviewLabel'
-	| 'optionsSave'
-	| 'optionsReset'
-	| 'optionsSavedConfirmation'
-	| 'optionsSaveFailed'
-	| 'koFiTitle';
+import { EN_MESSAGES } from './i18n-messages.ts';
 
-/**
- * English string templates, byte-identical to `_locales/en/messages.json`.
- * Placeholders use Chrome's `$NAME$` form during build but compile down to
- * `$1`, `$2`, ... at runtime, which is what we reproduce here.
- */
-const EN_FALLBACK: Record<MessageKey, string> = {
-	extensionName: 'Strava Bulk Photo Export',
-	extensionDescription:
-		'Bulk export photos (and optionally videos) from your Strava activities into a single zip. Runs locally in your browser.',
-	selectAllVisible: 'Select all visible',
-	includeVideos: 'Include videos',
-	downloadSelected: 'Download photos',
-	selectedCount: '$1 selected',
-	photoButton: 'Photos',
-	photoButtonTitle: 'Download photos for this activity',
-	preparingDownloads: 'Preparing $1 activities…',
-	downloadingProgress: 'Downloading $1 / $2 photos…',
-	downloadingProgressMedia: 'Downloading $1 / $2 items…',
-	buildingZip: 'Building zip…',
-	savedPhotos: 'Saved $1 photos from $2 activities.',
-	savedMedia: 'Saved $1 photos and $2 videos from $3 activities.',
-	savedWithSkips: 'Saved $1 items, skipped $2 ($3)',
-	noPhotosFound: 'No photos found in the selected activities.',
-	noMediaFound: 'No photos or videos found in the selected activities.',
-	downloadFailed: 'Failed: $1',
-	cancel: 'Cancel',
-	cancelled: 'Cancelled.',
-	forceFresh: 'Re-download everything',
-	savedWithSkippedHistory: 'Saved $1 photos from $2 activities ($3 already saved).',
-	allAlreadySaved: 'Nothing new to save - all $1 selected items are already in your downloads.',
-	optionsTitle: 'Strava Bulk Photo Export',
-	optionsTemplateLabel: 'Filename template',
-	optionsTemplateHelp:
-		'Path each item takes inside the zip. Available placeholders: {activity_id}, {activity_name}, {sport}, {date}, {date_long}, {kind} (photo or video), {index}, {ext}. Use {index:N} to change the zero-pad width.',
-	optionsTemplatePreviewLabel: 'Preview',
-	optionsSave: 'Save',
-	optionsReset: 'Reset to default',
-	optionsSavedConfirmation: 'Saved.',
-	optionsSaveFailed: 'Save failed: $1',
-	koFiTitle: 'Buy Me a Coffee at ko-fi.com',
-};
+/** Every message key in `_locales/en/messages.json`. */
+export type MessageKey = keyof typeof EN_MESSAGES;
 
 /**
  * Apply Chrome-style `$1`, `$2`, ... substitutions to a template string.
@@ -118,7 +49,7 @@ function applySubstitutions(template: string, substitutions?: string | string[])
  * The lookup order is:
  *   1. `chrome.i18n.getMessage(key, substitutions)` - resolves the right
  *      locale and returns the translated string.
- *   2. `EN_FALLBACK[key]` with substitutions applied locally - used when
+ *   2. `EN_MESSAGES[key]` with substitutions applied locally - used when
  *      `chrome.i18n` is unavailable in the current execution context.
  *   3. The key itself - last-resort fallback so missing entries are visible
  *      in the UI during development rather than collapsing to "".
@@ -138,7 +69,46 @@ export function t(key: MessageKey, substitutions?: string | string[]): string {
 		// fall through to the fallback path
 	}
 
-	const template = EN_FALLBACK[key];
+	const template: string | undefined = EN_MESSAGES[key];
 	if (template) return applySubstitutions(template, substitutions);
 	return key;
+}
+
+/**
+ * Messages that come in two wordings: `<key>` for several, `<key>One` for a
+ * count the language treats as singular ("Saved 1 photo.").
+ */
+export type PluralKey = { [K in MessageKey]: `${K}One` extends MessageKey ? K : never }[MessageKey];
+
+let pluralRules: Intl.PluralRules | undefined;
+
+/**
+ * The plural rules of the language the messages are in. That's the
+ * `pluralLocale` message rather than the browser's UI language: Chrome falls
+ * back to English messages for a language we don't ship, and English text
+ * needs English rules (in Croatian, 21 counts as "one").
+ */
+function rules(): Intl.PluralRules {
+	if (!pluralRules) {
+		try {
+			pluralRules = new Intl.PluralRules(t('pluralLocale'));
+		} catch {
+			pluralRules = new Intl.PluralRules('en');
+		}
+	}
+	return pluralRules;
+}
+
+/**
+ * {@link t} for a message about `count` things: picks the singular wording
+ * when the language calls for it. `count` is the first substitution, `rest`
+ * the ones after it.
+ *
+ * Chrome's i18n has no plurals of its own. Two forms are enough because
+ * languages with more (Czech, Polish, Russian) word their `<key>` so it
+ * reads right for every count that isn't "one" - "Uloženo fotek: 3".
+ */
+export function tn(key: PluralKey, count: number, rest: string[] = []): string {
+	const one = rules().select(count) === 'one';
+	return t(one ? `${key}One` : key, [String(count), ...rest]);
 }

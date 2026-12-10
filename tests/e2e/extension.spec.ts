@@ -572,6 +572,27 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await expect(nestedRow).not.toHaveAttribute('data-sbpx-augmented', '1');
 	});
 
+	test('screen readers get named row controls and hear the status line', async ({ extensionPage }) => {
+		// Each row's controls are named after its activity, not all alike.
+		const firstRow = extensionPage.locator('tr[data-sbpx-id]').first();
+		const name = (await firstRow.locator('a[href*="/activities/"]').first().textContent())!.trim();
+		await expect(firstRow.locator('.sbpx-row-cb')).toHaveAttribute('aria-label', new RegExp(`: ${name}$`));
+		await expect(firstRow.locator('.sbpx-btn-row')).toHaveAttribute('aria-label', new RegExp(`: ${name}$`));
+
+		// The live region is in the accessibility tree but takes no room on screen.
+		const announcer = extensionPage.locator('.sbpx-toolbar [role="status"]');
+		await expect(announcer).toHaveCount(1);
+		const box = await announcer.boundingBox();
+		expect(box!.width).toBeLessThanOrEqual(1);
+
+		// A run's result is announced (the fixture's activity pages have no media).
+		await extensionPage.route('**/activities/*', async (route) => {
+			await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<html><body></body></html>' });
+		});
+		await firstRow.locator('.sbpx-btn-row').click();
+		await expect(announcer).toHaveText('No photos found in the selected activities.');
+	});
+
 	test('"Select all visible" ticks every row and updates the count', async ({ extensionPage }) => {
 		const selectAll = extensionPage.locator('.sbpx-select-all-cb');
 		await selectAll.check();
@@ -808,7 +829,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		// Release the fetch and let the run finish.
 		release();
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toHaveText(
-			'Saved 1 photos from 1 activities.',
+			'Saved 1 photo.',
 		);
 		await expect(progress).toBeHidden();
 	});
@@ -924,7 +945,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('[data-role="bulk"]').click();
 
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toHaveText(
-			'Saved 1 photos and 1 videos from 1 activities.',
+			'Saved - photos: 1, videos: 1 (activities: 1).',
 		);
 		// Both video segments fetched.
 		expect(segmentFetched).toHaveLength(2);
@@ -940,7 +961,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 	// When some photos in a bulk run land and others fail (typically because
 	// the CDN returns 404 for an expired URL), the downloader collects the
 	// failures into `result.failed[]` and the toolbar shows a warn-kind
-	// status reading "Saved N items, skipped M (reason)". This test pins
+	// status reading "Saved N, skipped M (reason)". This test pins
 	// that path so future changes to the failure-reporting flow don't
 	// regress it silently.
 	test('partial failures land on a warn-kind "Saved N, skipped M" status', async ({ extensionPage }) => {
@@ -979,12 +1000,12 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('.sbpx-row-cb').first().check();
 		await extensionPage.locator('[data-role="bulk"]').click();
 
-		// The terminal status reads "Saved N items, skipped M (reason)" with
+		// The terminal status reads "Saved N, skipped M (reason)" with
 		// data-kind="warn". We only assert the leading prefix because the
 		// exact reason text comes from the underlying fetch error and isn't
 		// worth pinning verbatim.
 		const status = extensionPage.locator('[data-role="status"][data-kind="warn"] [data-role="status-text"]');
-		await expect(status).toContainText('Saved 1 items, skipped 1');
+		await expect(status).toContainText('Saved 1, skipped 1');
 
 		// Despite the failure, the successful photo still lands in a zip.
 		const clicks = await readCapturedAnchorClicks(extensionPage);
@@ -1118,7 +1139,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		// `ok`-kind status means piexifjs accepted the input. If it had
 		// crashed, the downloader would have showed a warning or err status.
 		const status = extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]');
-		await expect(status).toContainText('Saved 1 photos');
+		await expect(status).toContainText('Saved 1 photo');
 	});
 
 	// ----------  byte-content round-trip ----------
@@ -1188,7 +1209,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		// Once the terminal status reads "Saved", the zip blob URL is alive
 		// and the click-capture handler has already kicked off the fetch.
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 
 		const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
@@ -1273,7 +1294,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('[data-role="bulk"]').click();
 
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 
 		const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
@@ -1302,11 +1323,8 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		// Pause the activity HTML fetch (the discovery phase). The
 		// content script's discoverMediaForActivity uses `fetch(url,
 		// { signal })`, so AbortController.abort() interrupts the
-		// active request directly - whereas pausing the photo CDN
-		// would block downloadBulkPhotos inside fetchPhotoViaWorker
-		// (which goes through chrome.runtime.sendMessage; no signal
-		// threads into the SW) and the cancel wouldn't land until the
-		// active item completed.
+		// active request directly. (The download phase has its own test
+		// below.)
 		// eslint-disable-next-line @typescript-eslint/no-empty-function
 		let release: () => void = () => {};
 		const releasing = new Promise<void>((resolve) => {
@@ -1341,6 +1359,97 @@ test.describe('Strava Bulk Photo Export extension', () => {
 
 		// Release the paused fetch so the route handler unblocks and the
 		// Playwright context doesn't leak a hanging request into the next test.
+		release();
+	});
+
+	// Strava throttles page requests with HTTP 429 and a Retry-After. The
+	// run waits it out and asks again instead of treating the activity as
+	// having no photos.
+	test('a rate-limited activity page is retried after Retry-After', async ({ extensionPage }) => {
+		const cdn = 'https://dgtzuqphqg23d.cloudfront.net';
+		let pageRequests = 0;
+		await extensionPage.route('**/activities/9000000001', async (route) => {
+			pageRequests++;
+			if (pageRequests === 1) {
+				await route.fulfill({ status: 429, headers: { 'Retry-After': '1' }, body: 'Too Many Requests' });
+				return;
+			}
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/html; charset=utf-8',
+				body: activityPageHtml('9000000001', { photos: [{ id: 'photo-A', largeUrl: `${cdn}/photo-A.jpg` }] }),
+			});
+		});
+		await extensionPage.context().route(`${cdn}/**`, async (route) => {
+			await route.fulfill({ status: 200, contentType: 'image/jpeg', body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
+		});
+
+		await installAnchorClickCapture(extensionPage);
+		await extensionPage.locator('.sbpx-btn-row').first().click();
+
+		const statusText = extensionPage.locator('[data-role="status-text"]');
+		await expect(statusText).toHaveText('Strava is limiting requests - retrying in 1 s…');
+		await expect(statusText).toHaveText(/^Saved 1 /, { timeout: 5000 });
+		expect(pageRequests).toBe(2);
+	});
+
+	test('an activity still rate-limited after its retries is reported, not passed over', async ({ extensionPage }) => {
+		let pageRequests = 0;
+		await extensionPage.route('**/activities/9000000001', async (route) => {
+			pageRequests++;
+			await route.fulfill({ status: 429, headers: { 'Retry-After': '1' }, body: 'Too Many Requests' });
+		});
+		await extensionPage.locator('.sbpx-btn-row').first().click();
+
+		// One request and three retries, a second apart; then the activity is
+		// named as skipped rather than taken for one without photos.
+		const status = extensionPage.locator('[data-role="status"][data-kind="warn"] [data-role="status-text"]');
+		await expect(status).toHaveText('Saved 0, skipped 1 (HTTP 429)', { timeout: 10_000 });
+		expect(pageRequests).toBe(4);
+	});
+
+	// Cancel has to work during the download phase too. A photo or video is
+	// fetched by the service worker on the content script's behalf; the
+	// cancel reaches it as an `sbpx-abort` message, and the content script
+	// stops waiting at once rather than when the worker is done.
+	test('Cancel stops a run that is waiting on a download in the service worker', async ({ extensionPage }) => {
+		const cdn = 'https://dgtzuqphqg23d.cloudfront.net';
+		await extensionPage.route('**/activities/9000000001', async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/html; charset=utf-8',
+				body: activityPageHtml('9000000001', { photos: [{ id: 'slow', largeUrl: `${cdn}/slow.jpg` }] }),
+			});
+		});
+		// The photo CDN never answers until the test lets it.
+		// eslint-disable-next-line @typescript-eslint/no-empty-function
+		let release: () => void = () => {};
+		const releasing = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let requested = 0;
+		await extensionPage.context().route(`${cdn}/**`, async (route) => {
+			requested++;
+			await releasing;
+			await route.abort().catch(() => undefined);
+		});
+
+		await installAnchorClickCapture(extensionPage);
+		await extensionPage.locator('.sbpx-row-cb').first().check();
+		await extensionPage.locator('[data-role="bulk"]').click();
+		// The run is past discovery and waiting on the photo.
+		await expect.poll(() => requested).toBeGreaterThan(0);
+		await extensionPage.locator('.sbpx-toolbar-list [data-role="cancel"]').click();
+
+		const status = extensionPage.locator('[data-role="status"][data-kind="warn"] [data-role="status-text"]');
+		await expect(status).toHaveText('Cancelled.');
+		// Nothing was saved, and the worker asked for nothing more (the
+		// sized-URL fallback, a retry) once it was told to stop.
+		const asked = requested;
+		await extensionPage.waitForTimeout(1500);
+		expect(requested).toBe(asked);
+		expect(await readCapturedAnchorClicks(extensionPage)).toHaveLength(0);
+
 		release();
 	});
 
@@ -1385,7 +1494,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('[data-role="bulk"]').click();
 
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 
 		const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
@@ -1456,7 +1565,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 
 		// Skipped-history success message: 1 saved, 1 skipped, 1 activity.
 		const status = extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]');
-		await expect(status).toContainText('Saved 1 photos from 1 activities (1 already saved)');
+		await expect(status).toContainText('Saved 1 photo (1 already saved).');
 
 		// Only the new photo was fetched - the old one never hit the CDN.
 		expect(fetched.filter((u) => u.includes('new-photo')).length).toBeGreaterThan(0);
@@ -1506,7 +1615,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 
 		// Plain success status - no "already saved" qualifier.
 		const status = extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]');
-		await expect(status).toContainText('Saved 1 photos from 1 activities.');
+		await expect(status).toContainText('Saved 1 photo.');
 
 		// Photo was fetched despite being in the saved set.
 		expect(fetched.filter((u) => u.includes('previously-saved')).length).toBeGreaterThan(0);
@@ -1590,7 +1699,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('[data-role="bulk"]').click();
 
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 
 		const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
@@ -1716,7 +1825,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('[data-role="bulk"]').click();
 
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 
 		const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
@@ -1837,7 +1946,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 
 		// Photo lands in the zip despite the first 503.
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 		const sizedUrl = `${cdn}/flaky-2048x2048.jpg`;
 		expect(hits[sizedUrl], 'sized URL was hit exactly twice (one 503 retry + one 200)').toBe(2);
@@ -1887,7 +1996,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 			await extensionPage.locator('[data-role="bulk"]').click();
 			await expect(
 				extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]'),
-			).toContainText('Saved 1 photos');
+			).toContainText('Saved 1 photo');
 
 			const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
 			const haystack = Buffer.from(zipBytes);
@@ -2059,6 +2168,40 @@ test.describe('Single-activity page', () => {
 			.toBeGreaterThan(0);
 		const clicks = await readCapturedAnchorClicks(extensionPage);
 		expect(clicks.find((c) => c.download === `strava_media_${SINGLE_FIXTURE_ACTIVITY_ID}.zip`)).toBeDefined();
+	});
+
+	test('a table of activity links on an activity page is not taken for the activities list', async ({
+		extensionPage,
+	}) => {
+		// An activity without photos, whose page has a table that links to
+		// `/activities/…` (as Strava's segment and lap tables do).
+		await extensionPage.route('**/activities/9000000555', async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/html; charset=utf-8',
+				body: `<!doctype html><html><body><h1 class="activity-name">No photos</h1>
+<table class="segments"><tbody>
+<tr><td><a href="/activities/9000000555/segments/1">Climb</a></td></tr>
+<tr><td><a href="/activities/9000000555/segments/2">Sprint</a></td></tr>
+</tbody></table></body></html>`,
+			});
+		});
+		await extensionPage.goto('https://www.strava.com/activities/9000000555');
+		// Give the content script's first pass time to run.
+		await extensionPage.waitForTimeout(500);
+		await expect(extensionPage.locator('.sbpx-toolbar')).toHaveCount(0);
+		await expect(extensionPage.locator('.sbpx-row-cb')).toHaveCount(0);
+
+		// The script is alive: photos arriving later still get the toolbar,
+		// and the table is still left alone.
+		await extensionPage.evaluate(() => {
+			const container = document.createElement('div');
+			container.id = 'activity-photos-container';
+			container.innerHTML = '<div data-react-class="MediaThumbnailList"></div>';
+			document.body.appendChild(container);
+		});
+		await expect(extensionPage.locator('.sbpx-toolbar-single')).toHaveCount(1);
+		await expect(extensionPage.locator('.sbpx-row-cb')).toHaveCount(0);
 	});
 
 	test('dark-mode CSS variables flip when html.dark is set', async ({ extensionPage }) => {

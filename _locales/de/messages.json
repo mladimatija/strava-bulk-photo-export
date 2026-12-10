@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "Massen-Fotoexport aus deinen Strava-Aktivitäten in eine einzige ZIP-Datei. Läuft lokal im Browser."
 	},
+	"pluralLocale": {
+		"message": "de"
+	},
 	"selectAllVisible": {
 		"message": "Alle sichtbaren auswählen"
 	},
@@ -38,6 +41,15 @@
 			}
 		}
 	},
+	"preparingDownloadsOne": {
+		"message": "$COUNT$ Aktivität wird vorbereitet…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"downloadingProgress": {
 		"message": "Lade $COMPLETED$ / $TOTAL$ Fotos…",
 		"placeholders": {
@@ -67,6 +79,15 @@
 	"buildingZip": {
 		"message": "ZIP wird erstellt…"
 	},
+	"rateLimited": {
+		"message": "Strava begrenzt Anfragen - neuer Versuch in $SECONDS$ s …",
+		"placeholders": {
+			"seconds": {
+				"content": "$1",
+				"example": "10"
+			}
+		}
+	},
 	"savedPhotos": {
 		"message": "$COUNT$ Fotos aus $ACTIVITIES$ Aktivitäten gespeichert.",
 		"placeholders": {
@@ -80,8 +101,26 @@
 			}
 		}
 	},
+	"savedPhotosSingle": {
+		"message": "$COUNT$ Fotos gespeichert.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "$COUNT$ Foto gespeichert.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"savedMedia": {
-		"message": "$PHOTOS$ Fotos und $VIDEOS$ Videos aus $ACTIVITIES$ Aktivitäten gespeichert.",
+		"message": "Gespeichert - Fotos: $PHOTOS$, Videos: $VIDEOS$ (Aktivitäten: $ACTIVITIES$).",
 		"placeholders": {
 			"photos": {
 				"content": "$1",
@@ -151,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "$COUNT$ Fotos gespeichert ($SKIPPED$ bereits gespeichert).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "$COUNT$ Foto gespeichert ($SKIPPED$ bereits gespeichert).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}
