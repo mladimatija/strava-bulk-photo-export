@@ -202,52 +202,49 @@ export function discoverMediaViaDom(html: string): StravaMediaJson[] {
 	return [];
 }
 
+/** How many `"media_type"` mentions the scan looks at before giving up on a page. */
+const MAX_SCAN_HITS = 50;
+/** How many `[` it tries, walking outwards from a mention, to find the array holding it. */
+const MAX_ENCLOSING_ARRAYS = 8;
+
 /**
- * Regex fallback: scan the entity-decoded HTML for inline JSON objects
- * whose top level mentions `media_type`. Less reliable than the DOM
- * walk but catches cases where Strava embeds the JSON outside the
- * standard `data-*` attributes (script tag, comment, etc.).
+ * Fallback: scan the entity-decoded HTML for a JSON array whose items
+ * mention `media_type`. Less reliable than the DOM walk but catches cases
+ * where Strava embeds the JSON outside the standard `data-*` attributes
+ * (script tag, comment, etc.).
+ *
+ * For each mention, the `[` before it are tried from the nearest outwards:
+ * one whose `]` comes before the mention belongs to an earlier, already
+ * closed array (`"sizes":[1,2],"media_type":1`) and is skipped. The cursor
+ * only ever moves forward, and both loops are bounded, so a page that
+ * mentions `media_type` without holding a media list ends the scan.
  */
 export function discoverMediaViaRegex(html: string): StravaMediaJson[] {
 	const decoded = decodeHtmlEntities(html);
-	// Find every brace-balanced JSON object that mentions media_type.
-	// We can't fully tokenize without writing a parser, so we use a
-	// dumb cursor approach: when we see "media_type", walk backwards to
-	// the nearest `{` and forwards to the matching `}`, then try to parse.
-	const out: StravaMediaJson[] = [];
-	const seen = new Set<string>();
 	let cursor = 0;
-	while (cursor < decoded.length) {
+	for (let hits = 0; hits < MAX_SCAN_HITS; hits++) {
 		const hit = decoded.indexOf('"media_type"', cursor);
 		if (hit < 0) break;
 		cursor = hit + 1;
-		// Walk back to enclosing '['
-		const openBracket = decoded.lastIndexOf('[', hit);
-		if (openBracket < 0) continue;
-		// Find matching close bracket from there.
-		const closeBracket = findMatching(decoded, openBracket, '[', ']');
-		if (closeBracket < 0) continue;
-		const slice = decoded.slice(openBracket, closeBracket + 1);
-		if (seen.has(slice)) {
-			cursor = closeBracket + 1;
-			continue;
-		}
-		seen.add(slice);
-		try {
-			const parsed: unknown = JSON.parse(slice);
-			const photos = findPhotosArray(parsed);
-			if (photos.length > 0) {
-				dbg('  discovery: regex path matched array - items:', photos.length);
-				return photos;
+		let open = decoded.lastIndexOf('[', hit);
+		for (let tries = 0; open >= 0 && tries < MAX_ENCLOSING_ARRAYS; tries++) {
+			const close = findMatching(decoded, open, '[', ']');
+			if (close > hit) {
+				try {
+					const parsed: unknown = JSON.parse(decoded.slice(open, close + 1));
+					const photos = findPhotosArray(parsed);
+					if (photos.length > 0) {
+						dbg('  discovery: regex path matched array - items:', photos.length);
+						return photos;
+					}
+				} catch {
+					/* not JSON - try the next array out */
+				}
 			}
-		} catch {
-			/* malformed - try next */
+			open = open > 0 ? decoded.lastIndexOf('[', open - 1) : -1;
 		}
-		cursor = closeBracket + 1;
-		// Defensive cap: don't loop forever scanning a huge page.
-		if (out.length > 50) break;
 	}
-	return out;
+	return [];
 }
 
 /**

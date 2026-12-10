@@ -85,6 +85,21 @@ void test('a page without media yields nothing', () => {
 	assert.deepEqual(discoverMediaViaRegex(''), []);
 });
 
+void test('an array that closes before media_type does not stall the scan', () => {
+	const item = `{"photo_id":"A","sizes":[1,2],"media_type":1,"large":"${PHOTO_CDN}/a.jpg"}`;
+	const refs = parseActivityMedia(`<script>var gallery = [${item}];</script>`, ACTIVITY);
+	assert.deepEqual(
+		refs.map((r) => r.mediaId),
+		['A'],
+	);
+});
+
+void test('a media_type mention with no media list ends the scan', () => {
+	assert.deepEqual(discoverMediaViaRegex('<a href="#">[edit]</a><script>{"media_type":"x"}</script>'), []);
+	assert.deepEqual(discoverMediaViaRegex('[1,2] "media_type" '.repeat(500)), []);
+	assert.deepEqual(discoverMediaViaRegex('["media_type"'), []);
+});
+
 void test('the bare URL is tried before the sized one', () => {
 	assert.deepEqual(urlCandidates(`${PHOTO_CDN}/a-2048x1152.jpg?x=1`), [
 		`${PHOTO_CDN}/a.jpg?x=1`,
