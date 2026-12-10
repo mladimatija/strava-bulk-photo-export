@@ -313,6 +313,7 @@ export async function downloadBulkPhotos(
 	const discoverConcurrency = Math.min(3, activities.length);
 	let discoverCursor = 0;
 	const throttle: Throttle = { resumeAt: 0 };
+	const throttledOut: BulkResultDetailed['failed'] = [];
 	let discovered = 0;
 	await Promise.all(
 		Array.from({ length: discoverConcurrency }, async () => {
@@ -328,6 +329,13 @@ export async function downloadBulkPhotos(
 				} catch (e) {
 					if ((e as Error)?.name === 'AbortError') throw e;
 					perActivityItems[i] = [];
+					// A missing or private activity is skipped quietly. One that
+					// Strava was still throttling after every retry is different:
+					// it may well have photos, and a result that just leaves them
+					// out would read as a complete export.
+					if (e instanceof Error && e.message === 'HTTP 429') {
+						throttledOut.push({ activityId: activity.id, reason: e.message });
+					}
 				}
 				discovered++;
 				onProgress?.({ stage: 'discovering', completed: discovered, total: activities.length });
@@ -363,7 +371,7 @@ export async function downloadBulkPhotos(
 	}
 
 	if (allMedia.length === 0) {
-		return { ok: 0, photos: 0, videos: 0, activities: 0, failed: [], skippedHistory };
+		return { ok: 0, photos: 0, videos: 0, activities: 0, failed: throttledOut, skippedHistory };
 	}
 
 	// Phase 2: download.
@@ -477,7 +485,7 @@ export async function downloadBulkPhotos(
 		photos: photoCount,
 		videos: videoCount,
 		activities: contributingActivities.size,
-		failed,
+		failed: [...failed, ...throttledOut],
 		skippedHistory,
 	};
 }

@@ -1393,6 +1393,21 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		expect(pageRequests).toBe(2);
 	});
 
+	test('an activity still rate-limited after its retries is reported, not passed over', async ({ extensionPage }) => {
+		let pageRequests = 0;
+		await extensionPage.route('**/activities/9000000001', async (route) => {
+			pageRequests++;
+			await route.fulfill({ status: 429, headers: { 'Retry-After': '1' }, body: 'Too Many Requests' });
+		});
+		await extensionPage.locator('.sbpx-btn-row').first().click();
+
+		// One request and three retries, a second apart; then the activity is
+		// named as skipped rather than taken for one without photos.
+		const status = extensionPage.locator('[data-role="status"][data-kind="warn"] [data-role="status-text"]');
+		await expect(status).toHaveText('Saved 0, skipped 1 (HTTP 429)', { timeout: 10_000 });
+		expect(pageRequests).toBe(4);
+	});
+
 	// Cancel has to work during the download phase too. A photo or video is
 	// fetched by the service worker on the content script's behalf; the
 	// cancel reaches it as an `sbpx-abort` message, and the content script
