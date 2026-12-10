@@ -32,6 +32,7 @@
 
 import { injectExif, isJpeg, type PhotoMetadata } from './exif.ts';
 import { parseM3u8 } from './hls.ts';
+import { TransferStore } from './transfers.ts';
 
 interface FetchPhotoRequest {
 	type: 'sbpx-fetch-photo';
@@ -109,6 +110,8 @@ interface ReleaseSuccess {
 interface FetchFailure {
 	ok: false;
 	error: string;
+	/** The transfer store is full: nothing is wrong with the request, ask again shortly. */
+	busy?: true;
 }
 type ResponseEnvelope = FetchPhotoSuccess | FetchVideoSuccess | ReadChunkSuccess | ReleaseSuccess | FetchFailure;
 
@@ -161,37 +164,7 @@ chrome.runtime.onMessage.addListener((req: unknown, _sender, sendResponse: (resp
  */
 const DEFAULT_CHUNK_SIZE = 24 * 1024 * 1024;
 
-/**
- * Lifetime of a held transfer after the SW hands out a `transferId`. Five
- * minutes is plenty for a content script to drain even a slow chunked
- * read; anything older is almost certainly leaked (content script gone /
- * tab closed) and we drop the bytes to keep the SW from growing without
- * bound across a long Strava session.
- */
-const TRANSFER_TTL_MS = 5 * 60 * 1000;
-
-interface HeldTransfer {
-	bytes: Uint8Array;
-	mimeType: string;
-	expiresAt: number;
-}
-
-const TRANSFERS = new Map<string, HeldTransfer>();
-
-/**
- * Total bytes currently held across all chunked transfers. Capped so that a
- * user with five tabs each downloading a 100 MiB video can't make the SW
- * working set blow past Chrome's MV3 termination threshold (~30-50 MiB on
- * lower-end devices). When the cap is hit, we refuse to stash a new transfer
- * and surface a clear, actionable error to the user.
- */
-const MAX_TRANSFER_BYTES = 64 * 1024 * 1024;
-
-function totalHeldBytes(): number {
-	let total = 0;
-	for (const t of TRANSFERS.values()) total += t.bytes.length;
-	return total;
-}
+const TRANSFERS = new TransferStore();
 
 /**
  * Allow tests to lower the chunk threshold so the chunked path can be
@@ -206,13 +179,12 @@ function getChunkSize(): number {
 	return typeof o === 'number' && o > 0 ? o : DEFAULT_CHUNK_SIZE;
 }
 
-function makeTransferId(): string {
-	// `crypto.randomUUID()` is available in the MV3 service-worker context
-	// (secure-origin extension page). 122 bits of entropy makes the id
-	// effectively unguessable, which matters: any tab on strava.com can call
-	// `sbpx-read-chunk` against any transferId.
-	return `sbpx_${crypto.randomUUID()}`;
-}
+/** Said when the store is full; the content script waits and asks again. */
+const BUSY: FetchFailure = {
+	ok: false,
+	busy: true,
+	error: 'Too many concurrent large downloads. Wait for active downloads to finish, then try again.',
+};
 
 /**
  * Build the right response envelope for a finished fetch. Inline if the
@@ -224,18 +196,11 @@ function buildPhotoResponse(
 	mimeType: string,
 	fetchedUrl: string,
 ): FetchPhotoInlineSuccess | FetchPhotoChunkedSuccess | FetchFailure {
-	const chunkSize = getChunkSize();
-	if (bytes.length <= chunkSize) {
+	if (bytes.length <= getChunkSize()) {
 		return { ok: true, kind: 'photo', inline: true, base64: bytesToBase64(bytes), mimeType, fetchedUrl };
 	}
-	if (totalHeldBytes() + bytes.length > MAX_TRANSFER_BYTES) {
-		return {
-			ok: false,
-			error: 'Too many concurrent large downloads. Wait for active downloads to finish, then try again.',
-		};
-	}
-	const transferId = makeTransferId();
-	TRANSFERS.set(transferId, { bytes, mimeType, expiresAt: Date.now() + TRANSFER_TTL_MS });
+	const transferId = TRANSFERS.stash(bytes);
+	if (transferId === null) return BUSY;
 	scheduleTransferGc();
 	return { ok: true, kind: 'photo', inline: false, transferId, totalBytes: bytes.length, mimeType, fetchedUrl };
 }
@@ -245,18 +210,11 @@ function buildVideoResponse(
 	mimeType: string,
 	segmentCount: number,
 ): FetchVideoInlineSuccess | FetchVideoChunkedSuccess | FetchFailure {
-	const chunkSize = getChunkSize();
-	if (bytes.length <= chunkSize) {
+	if (bytes.length <= getChunkSize()) {
 		return { ok: true, kind: 'video', inline: true, base64: bytesToBase64(bytes), mimeType, segmentCount };
 	}
-	if (totalHeldBytes() + bytes.length > MAX_TRANSFER_BYTES) {
-		return {
-			ok: false,
-			error: 'Too many concurrent large downloads. Wait for active downloads to finish, then try again.',
-		};
-	}
-	const transferId = makeTransferId();
-	TRANSFERS.set(transferId, { bytes, mimeType, expiresAt: Date.now() + TRANSFER_TTL_MS });
+	const transferId = TRANSFERS.stash(bytes);
+	if (transferId === null) return BUSY;
 	scheduleTransferGc();
 	return { ok: true, kind: 'video', inline: false, transferId, totalBytes: bytes.length, mimeType, segmentCount };
 }
@@ -271,38 +229,27 @@ function scheduleTransferGc(): void {
 	gcScheduled = true;
 	setTimeout(() => {
 		gcScheduled = false;
-		const now = Date.now();
-		for (const [id, t] of TRANSFERS) {
-			if (t.expiresAt <= now) TRANSFERS.delete(id);
-		}
+		TRANSFERS.prune();
 		if (TRANSFERS.size > 0) scheduleTransferGc();
 	}, 60 * 1000);
 }
 
 function handleReadChunk(req: ReadChunkRequest): ReadChunkSuccess | FetchFailure {
-	const transfer = TRANSFERS.get(req.transferId);
+	const chunk = TRANSFERS.read(req.transferId, req.offset, getChunkSize());
 	// MV3 service workers can be evicted between messages; when that happens
 	// mid-drain the held bytes are gone and the content script's only safe
 	// recovery is a full reload (the inline-or-stash decision was made by a
 	// now-dead SW instance, so re-asking for the same transferId can't work).
-	if (!transfer)
+	if (!chunk)
 		return {
 			ok: false,
 			error: 'Download transfer lost (extension service worker was restarted). Reload the page and try again.',
 		};
-	const chunkSize = getChunkSize();
-	const start = Math.max(0, req.offset);
-	const end = Math.min(start + chunkSize, transfer.bytes.length);
-	const slice = transfer.bytes.subarray(start, end);
-	const done = end >= transfer.bytes.length;
-	// Refresh TTL while the content script is actively draining.
-	transfer.expiresAt = Date.now() + TRANSFER_TTL_MS;
-	if (done) TRANSFERS.delete(req.transferId);
-	return { ok: true, base64: bytesToBase64(slice), done, nextOffset: end };
+	return { ok: true, base64: bytesToBase64(chunk.slice), done: chunk.done, nextOffset: chunk.nextOffset };
 }
 
 function handleReleaseTransfer(req: ReleaseTransferRequest): ReleaseSuccess {
-	TRANSFERS.delete(req.transferId);
+	TRANSFERS.release(req.transferId);
 	return { ok: true };
 }
 

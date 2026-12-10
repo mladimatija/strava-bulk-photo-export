@@ -17,6 +17,7 @@
 import JSZip from 'jszip';
 import { dbg, stashLastMedia, stashLastResponse } from './debug.ts';
 import { parseActivityMedia, urlCandidates } from './discovery.ts';
+import { sleep } from './retry.ts';
 import { loadFilenameTemplate, loadSavedMediaIds, markMediaIdsSaved } from './storage.ts';
 import { applyFilenameTemplate, sanitizeFilename } from './zip-paths.ts';
 import type { ActivityRow, BulkResult, DownloadOptions, MediaRef } from './types.ts';
@@ -89,7 +90,7 @@ interface ReadChunkSuccess {
 	nextOffset: number;
 }
 type FetchSuccess = FetchInlineSuccess | FetchChunkedSuccess;
-type FetchResponse = FetchSuccess | { ok: false; error: string };
+type FetchResponse = FetchSuccess | { ok: false; error: string; busy?: true };
 type ReadChunkResponse = ReadChunkSuccess | { ok: false; error: string };
 
 /**
@@ -156,39 +157,49 @@ async function materializeBlob(res: FetchSuccess): Promise<Blob> {
 	return new Blob(parts, { type: res.mimeType });
 }
 
+/** How long to wait before asking again when the SW's transfer store is full. */
+const BUSY_RETRY_MS = 2000;
+/** How many times to ask again (a minute in all) before reporting the item as failed. */
+const MAX_BUSY_RETRIES = 30;
+
+/**
+ * Ask the SW for a photo or video and turn its answer into a Blob. Throws on
+ * failure. "Busy" isn't one: the SW holds large payloads for other downloads
+ * (another tab's, usually) and has no room for this one yet, so we wait and
+ * ask again.
+ */
+async function fetchViaWorker(message: object, signal?: AbortSignal): Promise<Blob> {
+	for (let attempt = 0; ; attempt++) {
+		signal?.throwIfAborted();
+		// Annotate at the declaration so typescript-eslint's no-unsafe-assignment
+		// is happy - bare `await chrome.runtime.sendMessage(…)` returns `any`,
+		// and the linter strips trailing `as T | undefined` casts on auto-fix.
+		const res: FetchResponse | undefined = await chrome.runtime.sendMessage(message);
+		if (!res) throw new Error('Extension service worker unavailable - try reloading the page.');
+		if (res.ok) return await materializeBlob(res);
+		if (!res.busy || attempt >= MAX_BUSY_RETRIES) throw new Error(res.error);
+		await sleep(BUSY_RETRY_MS, signal);
+	}
+}
+
 /**
  * Fetch a photo (with URL fallback + EXIF injection) through the SW.
  * Throws on failure; returns the bytes as a Blob.
  */
-async function fetchPhotoViaWorker(
+function fetchPhotoViaWorker(
 	url: string,
 	metadata: { lat?: number; lng?: number; caption?: string; activityName?: string; dateTimeOriginal?: string },
+	signal?: AbortSignal,
 ): Promise<Blob> {
-	// Annotate at the declaration so typescript-eslint's no-unsafe-assignment
-	// is happy - bare `await chrome.runtime.sendMessage(…)` returns `any`,
-	// and the linter strips trailing `as T | undefined` casts on auto-fix.
-	const res: FetchResponse | undefined = await chrome.runtime.sendMessage({
-		type: 'sbpx-fetch-photo',
-		urlCandidates: urlCandidates(url),
-		metadata,
-	});
-	if (!res) throw new Error('Extension service worker unavailable - try reloading the page.');
-	if (!res.ok) throw new Error(res.error);
-	return await materializeBlob(res);
+	return fetchViaWorker({ type: 'sbpx-fetch-photo', urlCandidates: urlCandidates(url), metadata }, signal);
 }
 
 /**
  * Fetch an HLS video (master .m3u8 → media playlist → segments →
  * concatenate) through the SW. Returns a Blob with `video/mp2t` MIME.
  */
-async function fetchVideoViaWorker(masterUrl: string): Promise<Blob> {
-	const res: FetchResponse | undefined = await chrome.runtime.sendMessage({
-		type: 'sbpx-fetch-video',
-		masterUrl,
-	});
-	if (!res) throw new Error('Extension service worker unavailable - try reloading the page.');
-	if (!res.ok) throw new Error(res.error);
-	return await materializeBlob(res);
+function fetchVideoViaWorker(masterUrl: string, signal?: AbortSignal): Promise<Blob> {
+	return fetchViaWorker({ type: 'sbpx-fetch-video', masterUrl }, signal);
 }
 
 // ---------- Bulk download orchestration ----------
@@ -324,9 +335,16 @@ export async function downloadBulkPhotos(
 	let videoCount = 0;
 	onProgress?.({ stage: 'downloading', completed, total });
 
-	// Concurrency: 4 for photo CDN, but videos serially because each
-	// video is many sequential segment fetches inside the SW already.
-	// We use a single shared cursor and let the SW serialize internally.
+	// Four items at a time, but only one of them a video: the SW builds a
+	// whole video in memory before handing it over, and two at once could
+	// fill its transfer store and fail each other. Videos queue behind
+	// `videoTurn`; the workers waiting on it leave the others to the photos.
+	let videoTurn: Promise<unknown> = Promise.resolve();
+	const fetchVideoInTurn = (url: string): Promise<Blob> => {
+		const fetched = videoTurn.then(() => fetchVideoViaWorker(url, signal));
+		videoTurn = fetched.catch(() => undefined);
+		return fetched;
+	};
 	const concurrency = 4;
 	let cursor = 0;
 	await Promise.all(
@@ -340,14 +358,18 @@ export async function downloadBulkPhotos(
 				try {
 					const blob =
 						item.mediaType === 'video'
-							? await fetchVideoViaWorker(item.url)
-							: await fetchPhotoViaWorker(item.url, {
-									lat: item.lat,
-									lng: item.lng,
-									caption: item.caption,
-									activityName,
-									dateTimeOriginal: item.dateTimeOriginal,
-								});
+							? await fetchVideoInTurn(item.url)
+							: await fetchPhotoViaWorker(
+									item.url,
+									{
+										lat: item.lat,
+										lng: item.lng,
+										caption: item.caption,
+										activityName,
+										dateTimeOriginal: item.dateTimeOriginal,
+									},
+									signal,
+								);
 					zip.file(sanitizeFilename(applyFilenameTemplate(filenameTemplate, item, activity)), blob);
 					succeededItems.push({ mediaId: item.mediaId, activityId: item.activityId });
 					if (item.mediaType === 'video') videoCount++;
