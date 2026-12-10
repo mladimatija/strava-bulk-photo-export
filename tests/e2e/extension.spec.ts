@@ -829,7 +829,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		// Release the fetch and let the run finish.
 		release();
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toHaveText(
-			'Saved 1 photos from 1 activities.',
+			'Saved 1 photo.',
 		);
 		await expect(progress).toBeHidden();
 	});
@@ -945,7 +945,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('[data-role="bulk"]').click();
 
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toHaveText(
-			'Saved 1 photos and 1 videos from 1 activities.',
+			'Saved - photos: 1, videos: 1 (activities: 1).',
 		);
 		// Both video segments fetched.
 		expect(segmentFetched).toHaveLength(2);
@@ -961,7 +961,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 	// When some photos in a bulk run land and others fail (typically because
 	// the CDN returns 404 for an expired URL), the downloader collects the
 	// failures into `result.failed[]` and the toolbar shows a warn-kind
-	// status reading "Saved N items, skipped M (reason)". This test pins
+	// status reading "Saved N, skipped M (reason)". This test pins
 	// that path so future changes to the failure-reporting flow don't
 	// regress it silently.
 	test('partial failures land on a warn-kind "Saved N, skipped M" status', async ({ extensionPage }) => {
@@ -1000,12 +1000,12 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('.sbpx-row-cb').first().check();
 		await extensionPage.locator('[data-role="bulk"]').click();
 
-		// The terminal status reads "Saved N items, skipped M (reason)" with
+		// The terminal status reads "Saved N, skipped M (reason)" with
 		// data-kind="warn". We only assert the leading prefix because the
 		// exact reason text comes from the underlying fetch error and isn't
 		// worth pinning verbatim.
 		const status = extensionPage.locator('[data-role="status"][data-kind="warn"] [data-role="status-text"]');
-		await expect(status).toContainText('Saved 1 items, skipped 1');
+		await expect(status).toContainText('Saved 1, skipped 1');
 
 		// Despite the failure, the successful photo still lands in a zip.
 		const clicks = await readCapturedAnchorClicks(extensionPage);
@@ -1139,7 +1139,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		// `ok`-kind status means piexifjs accepted the input. If it had
 		// crashed, the downloader would have showed a warning or err status.
 		const status = extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]');
-		await expect(status).toContainText('Saved 1 photos');
+		await expect(status).toContainText('Saved 1 photo');
 	});
 
 	// ----------  byte-content round-trip ----------
@@ -1209,7 +1209,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		// Once the terminal status reads "Saved", the zip blob URL is alive
 		// and the click-capture handler has already kicked off the fetch.
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 
 		const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
@@ -1294,7 +1294,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('[data-role="bulk"]').click();
 
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 
 		const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
@@ -1479,7 +1479,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('[data-role="bulk"]').click();
 
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 
 		const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
@@ -1550,7 +1550,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 
 		// Skipped-history success message: 1 saved, 1 skipped, 1 activity.
 		const status = extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]');
-		await expect(status).toContainText('Saved 1 photos from 1 activities (1 already saved)');
+		await expect(status).toContainText('Saved 1 photo (1 already saved).');
 
 		// Only the new photo was fetched - the old one never hit the CDN.
 		expect(fetched.filter((u) => u.includes('new-photo')).length).toBeGreaterThan(0);
@@ -1600,7 +1600,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 
 		// Plain success status - no "already saved" qualifier.
 		const status = extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]');
-		await expect(status).toContainText('Saved 1 photos from 1 activities.');
+		await expect(status).toContainText('Saved 1 photo.');
 
 		// Photo was fetched despite being in the saved set.
 		expect(fetched.filter((u) => u.includes('previously-saved')).length).toBeGreaterThan(0);
@@ -1684,7 +1684,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('[data-role="bulk"]').click();
 
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 
 		const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
@@ -1810,7 +1810,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 		await extensionPage.locator('[data-role="bulk"]').click();
 
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 
 		const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
@@ -1931,7 +1931,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 
 		// Photo lands in the zip despite the first 503.
 		await expect(extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]')).toContainText(
-			'Saved 1 photos',
+			'Saved 1 photo',
 		);
 		const sizedUrl = `${cdn}/flaky-2048x2048.jpg`;
 		expect(hits[sizedUrl], 'sized URL was hit exactly twice (one 503 retry + one 200)').toBe(2);
@@ -1981,7 +1981,7 @@ test.describe('Strava Bulk Photo Export extension', () => {
 			await extensionPage.locator('[data-role="bulk"]').click();
 			await expect(
 				extensionPage.locator('[data-role="status"][data-kind="ok"] [data-role="status-text"]'),
-			).toContainText('Saved 1 photos');
+			).toContainText('Saved 1 photo');
 
 			const zipBytes = await waitForZipBytes(extensionPage, 'strava_media_9000000001.zip');
 			const haystack = Buffer.from(zipBytes);

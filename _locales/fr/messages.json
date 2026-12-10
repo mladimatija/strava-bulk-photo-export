@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "Exportation en lot des photos de vos activités Strava dans un fichier ZIP unique. S'exécute localement dans votre navigateur."
 	},
+	"pluralLocale": {
+		"message": "fr"
+	},
 	"selectAllVisible": {
 		"message": "Tout sélectionner"
 	},
@@ -35,6 +38,15 @@
 			"count": {
 				"content": "$1",
 				"example": "5"
+			}
+		}
+	},
+	"preparingDownloadsOne": {
+		"message": "Préparation de $COUNT$ activité…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -89,8 +101,26 @@
 			}
 		}
 	},
+	"savedPhotosSingle": {
+		"message": "$COUNT$ photos enregistrées.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "$COUNT$ photo enregistrée.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"savedMedia": {
-		"message": "$PHOTOS$ photos et $VIDEOS$ vidéos enregistrées depuis $ACTIVITIES$ activités.",
+		"message": "Enregistré - photos : $PHOTOS$, vidéos : $VIDEOS$ (activités : $ACTIVITIES$).",
 		"placeholders": {
 			"photos": {
 				"content": "$1",
@@ -107,7 +137,7 @@
 		}
 	},
 	"savedWithSkips": {
-		"message": "$OK$ éléments enregistrés, $FAILED$ ignorés ($REASON$)",
+		"message": "Enregistrés : $OK$, ignorés : $FAILED$ ($REASON$)",
 		"placeholders": {
 			"ok": {
 				"content": "$1",
@@ -160,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "$COUNT$ photos enregistrées ($SKIPPED$ déjà enregistrées).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "$COUNT$ photo enregistrée ($SKIPPED$ déjà enregistrées).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}

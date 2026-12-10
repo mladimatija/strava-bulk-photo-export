@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "Bulkexport van foto's uit je Strava-activiteiten in één ZIP-bestand. Draait lokaal in je browser."
 	},
+	"pluralLocale": {
+		"message": "nl"
+	},
 	"selectAllVisible": {
 		"message": "Alles zichtbaar selecteren"
 	},
@@ -35,6 +38,15 @@
 			"count": {
 				"content": "$1",
 				"example": "5"
+			}
+		}
+	},
+	"preparingDownloadsOne": {
+		"message": "$COUNT$ activiteit voorbereiden…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -89,8 +101,26 @@
 			}
 		}
 	},
+	"savedPhotosSingle": {
+		"message": "$COUNT$ foto's opgeslagen.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "$COUNT$ foto opgeslagen.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"savedMedia": {
-		"message": "$PHOTOS$ foto's en $VIDEOS$ video's opgeslagen uit $ACTIVITIES$ activiteiten.",
+		"message": "Opgeslagen - foto's: $PHOTOS$, video's: $VIDEOS$ (activiteiten: $ACTIVITIES$).",
 		"placeholders": {
 			"photos": {
 				"content": "$1",
@@ -160,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "$COUNT$ foto's opgeslagen ($SKIPPED$ al opgeslagen).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "$COUNT$ foto opgeslagen ($SKIPPED$ al opgeslagen).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}

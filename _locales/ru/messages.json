@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "Массовый экспорт фотографий из ваших активностей Strava в один ZIP-файл. Работает локально в браузере."
 	},
+	"pluralLocale": {
+		"message": "ru"
+	},
 	"selectAllVisible": {
 		"message": "Выбрать все видимые"
 	},
@@ -35,6 +38,15 @@
 			"count": {
 				"content": "$1",
 				"example": "5"
+			}
+		}
+	},
+	"preparingDownloadsOne": {
+		"message": "Подготовка тренировок: $COUNT$…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -89,8 +101,26 @@
 			}
 		}
 	},
+	"savedPhotosSingle": {
+		"message": "Сохранено фото: $COUNT$.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "Сохранено фото: $COUNT$.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"savedMedia": {
-		"message": "Сохранено $PHOTOS$ фото и $VIDEOS$ видео из $ACTIVITIES$ тренировок.",
+		"message": "Сохранено - фото: $PHOTOS$, видео: $VIDEOS$ (тренировок: $ACTIVITIES$).",
 		"placeholders": {
 			"photos": {
 				"content": "$1",
@@ -160,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "Сохранено фото: $COUNT$ (уже сохранено: $SKIPPED$).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "Сохранено фото: $COUNT$ (уже сохранено: $SKIPPED$).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}

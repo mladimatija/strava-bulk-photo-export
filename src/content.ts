@@ -21,7 +21,7 @@
 
 import { downloadBulkPhotos, type BulkResultDetailed } from './photo-downloader.ts';
 import { KOFI_IMAGE } from './kofi-asset.ts';
-import { t } from './i18n.ts';
+import { t, tn } from './i18n.ts';
 import type { ActivityRow, StatusKind } from './types.ts';
 
 const KOFI_URL = 'https://ko-fi.com/D1D51ZGOQK';
@@ -656,7 +656,7 @@ async function runPhotoDownload(activities: ActivityRow[]): Promise<void> {
 	STATE.busy = true;
 	STATE.currentRun = controller;
 	renderToolbarCounts();
-	setStatus(t('preparingDownloads', String(activities.length)), 'info', { spinner: true });
+	setStatus(tn('preparingDownloads', activities.length), 'info', { spinner: true });
 	try {
 		const result = await downloadBulkPhotos(activities, {
 			includeVideos,
@@ -664,7 +664,7 @@ async function runPhotoDownload(activities: ActivityRow[]): Promise<void> {
 			forceFresh: STATE.forceFresh,
 			onProgress: (ev) => {
 				if (ev.stage === 'discovering') {
-					setStatus(t('preparingDownloads', String(ev.total)), 'info', { spinner: true });
+					setStatus(tn('preparingDownloads', ev.total), 'info', { spinner: true });
 					setProgress(ev.total > 0 ? ev.completed / ev.total : null);
 				} else if (ev.stage === 'downloading') {
 					// Use the more general "items" copy when videos may be in the mix.
@@ -703,12 +703,16 @@ async function runPhotoDownload(activities: ActivityRow[]): Promise<void> {
  * Pick the terminal status copy for a finished bulk run.
  *
  * Priority order (highest first):
- *   1. Some failed   → "Saved N items, skipped M (reason)" (warn)
+ *   1. Some failed   → "Saved N, skipped M (reason)" (warn)
  *   2. Nothing found AND nothing in history → "No photos/items found" (warn)
  *   3. Nothing found BUT skipped from history → "Nothing new to save" (ok)
- *   4. Videos in the mix → "Saved P photos and V videos…" (ok)
+ *   4. Videos in the mix → "Saved - photos: P, videos: V (activities: M)." (ok)
  *   5. Skipped from history, no videos → "Saved N photos … (M already saved)" (ok)
  *   6. Default → "Saved N photos from M activities." (ok)
+ *
+ * 5 and 6 drop "from M activities" when M is 1, and word the count in the
+ * singular where the language has one. 4 lists its counts after labels, so
+ * it reads right whatever they are.
  *
  * The videos branch wins over the skipped-from-history branch on purpose - a
  * run that pulled both videos and skipped items needs the kind-accurate
@@ -735,12 +739,20 @@ function statusForResult(result: BulkResultDetailed, includeVideos: boolean): { 
 			kind: 'ok',
 		};
 	}
+	// From one activity - a row's Photos button, or an activity page - the
+	// message counts photos only, in the singular when there is one:
+	// "Saved 1 photo.", not "Saved 1 photos from 1 activities."
+	const single = result.activities === 1;
 	if (result.skippedHistory > 0) {
+		const skipped = String(result.skippedHistory);
 		return {
-			text: t('savedWithSkippedHistory', [String(result.ok), String(result.activities), String(result.skippedHistory)]),
+			text: single
+				? tn('savedSingleWithSkipped', result.ok, [skipped])
+				: t('savedWithSkippedHistory', [String(result.ok), String(result.activities), skipped]),
 			kind: 'ok',
 		};
 	}
+	if (single) return { text: tn('savedPhotosSingle', result.photos), kind: 'ok' };
 	return { text: t('savedPhotos', [String(result.photos), String(result.activities)]), kind: 'ok' };
 }
 

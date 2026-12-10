@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "Stravaのアクティビティから写真を一括でZIPファイルにエクスポート。ブラウザ内でローカルに実行されます。"
 	},
+	"pluralLocale": {
+		"message": "ja"
+	},
 	"selectAllVisible": {
 		"message": "表示中のすべてを選択"
 	},
@@ -35,6 +38,15 @@
 			"count": {
 				"content": "$1",
 				"example": "5"
+			}
+		}
+	},
+	"preparingDownloadsOne": {
+		"message": "$COUNT$ 件のアクティビティを準備中…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -86,6 +98,24 @@
 			"activities": {
 				"content": "$2",
 				"example": "5"
+			}
+		}
+	},
+	"savedPhotosSingle": {
+		"message": "$COUNT$ 枚の写真を保存しました。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "$COUNT$ 枚の写真を保存しました。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -160,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "$COUNT$ 枚の写真を保存しました（$SKIPPED$ 枚はすでに保存済み）。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "$COUNT$ 枚の写真を保存しました（$SKIPPED$ 枚はすでに保存済み）。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}

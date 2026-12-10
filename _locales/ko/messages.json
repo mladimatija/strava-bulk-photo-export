@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "Strava 활동의 사진을 하나의 ZIP 파일로 일괄 내보내기. 브라우저에서 로컬로 실행됩니다."
 	},
+	"pluralLocale": {
+		"message": "ko"
+	},
 	"selectAllVisible": {
 		"message": "표시된 항목 모두 선택"
 	},
@@ -35,6 +38,15 @@
 			"count": {
 				"content": "$1",
 				"example": "5"
+			}
+		}
+	},
+	"preparingDownloadsOne": {
+		"message": "$COUNT$개의 활동 준비 중…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -86,6 +98,24 @@
 			"activities": {
 				"content": "$2",
 				"example": "5"
+			}
+		}
+	},
+	"savedPhotosSingle": {
+		"message": "사진 $COUNT$개를 저장했습니다.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "사진 $COUNT$개를 저장했습니다.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -160,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "사진 $COUNT$개를 저장했습니다 (이미 저장된 $SKIPPED$개 제외).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "사진 $COUNT$개를 저장했습니다 (이미 저장된 $SKIPPED$개 제외).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}

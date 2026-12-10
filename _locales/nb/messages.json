@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "Masseeksport av bilder fra dine Strava-aktiviteter til én ZIP-fil. Kjører lokalt i nettleseren din."
 	},
+	"pluralLocale": {
+		"message": "nb"
+	},
 	"selectAllVisible": {
 		"message": "Velg alle synlige"
 	},
@@ -35,6 +38,15 @@
 			"count": {
 				"content": "$1",
 				"example": "5"
+			}
+		}
+	},
+	"preparingDownloadsOne": {
+		"message": "Forbereder $COUNT$ aktivitet…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -89,8 +101,26 @@
 			}
 		}
 	},
+	"savedPhotosSingle": {
+		"message": "Lagret $COUNT$ bilder.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "Lagret $COUNT$ bilde.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"savedMedia": {
-		"message": "Lagret $PHOTOS$ bilder og $VIDEOS$ videoer fra $ACTIVITIES$ aktiviteter.",
+		"message": "Lagret - bilder: $PHOTOS$, videoer: $VIDEOS$ (aktiviteter: $ACTIVITIES$).",
 		"placeholders": {
 			"photos": {
 				"content": "$1",
@@ -160,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "Lagret $COUNT$ bilder ($SKIPPED$ allerede lagret).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "Lagret $COUNT$ bilde ($SKIPPED$ allerede lagret).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}

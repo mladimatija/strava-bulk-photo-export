@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "Masowy eksport zdjęć z aktywności Strava do jednego pliku ZIP. Działa lokalnie w przeglądarce."
 	},
+	"pluralLocale": {
+		"message": "pl"
+	},
 	"selectAllVisible": {
 		"message": "Zaznacz wszystkie widoczne"
 	},
@@ -35,6 +38,15 @@
 			"count": {
 				"content": "$1",
 				"example": "5"
+			}
+		}
+	},
+	"preparingDownloadsOne": {
+		"message": "Przygotowywanie $COUNT$ aktywności…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -89,8 +101,26 @@
 			}
 		}
 	},
+	"savedPhotosSingle": {
+		"message": "Zapisano zdjęć: $COUNT$.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "Zapisano $COUNT$ zdjęcie.",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
 	"savedMedia": {
-		"message": "Zapisano $PHOTOS$ zdjęć i $VIDEOS$ filmów z $ACTIVITIES$ aktywności.",
+		"message": "Zapisano - zdjęcia: $PHOTOS$, filmy: $VIDEOS$ (aktywności: $ACTIVITIES$).",
 		"placeholders": {
 			"photos": {
 				"content": "$1",
@@ -160,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "Zapisano zdjęć: $COUNT$ (już zapisano: $SKIPPED$).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "Zapisano $COUNT$ zdjęcie (już zapisano: $SKIPPED$).",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}

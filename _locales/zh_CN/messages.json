@@ -5,6 +5,9 @@
 	"extensionDescription": {
 		"message": "将 Strava 活动中的照片批量导出为单个 ZIP 文件。在浏览器中本地运行。"
 	},
+	"pluralLocale": {
+		"message": "zh-CN"
+	},
 	"selectAllVisible": {
 		"message": "选择所有可见项"
 	},
@@ -35,6 +38,15 @@
 			"count": {
 				"content": "$1",
 				"example": "5"
+			}
+		}
+	},
+	"preparingDownloadsOne": {
+		"message": "正在准备 $COUNT$ 项活动…",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -86,6 +98,24 @@
 			"activities": {
 				"content": "$2",
 				"example": "5"
+			}
+		}
+	},
+	"savedPhotosSingle": {
+		"message": "已保存 $COUNT$ 张照片。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			}
+		}
+	},
+	"savedPhotosSingleOne": {
+		"message": "已保存 $COUNT$ 张照片。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
 			}
 		}
 	},
@@ -160,6 +190,32 @@
 			},
 			"skipped": {
 				"content": "$3",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkipped": {
+		"message": "已保存 $COUNT$ 张照片（已有 $SKIPPED$ 张）。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
+				"example": "47"
+			}
+		}
+	},
+	"savedSingleWithSkippedOne": {
+		"message": "已保存 $COUNT$ 张照片（已有 $SKIPPED$ 张）。",
+		"placeholders": {
+			"count": {
+				"content": "$1",
+				"example": "3"
+			},
+			"skipped": {
+				"content": "$2",
 				"example": "47"
 			}
 		}
