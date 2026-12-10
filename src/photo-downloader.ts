@@ -15,6 +15,7 @@
 // into a single video file before sending bytes back.
 
 import JSZip from 'jszip';
+import { localDate } from './dates.ts';
 import { dbg, stashLastMedia, stashLastResponse } from './debug.ts';
 import { parseActivityMedia, urlCandidates } from './discovery.ts';
 import { sleep } from './retry.ts';
@@ -418,7 +419,7 @@ export async function downloadBulkPhotos(
 		const [onlyId] = contributingActivities;
 		filename = `strava_media_${onlyId}.zip`;
 	} else {
-		const date = new Date().toISOString().slice(0, 10);
+		const date = localDate();
 		filename = videoCount > 0 ? `strava_media_${date}.zip` : `strava_photos_${date}.zip`;
 	}
 	downloadBlob(filename, blob);
