@@ -61,7 +61,7 @@ The extension augments three groups of Strava pages: the activities list (`/athl
 
 **On a single-activity page**, the same toolbar mounts beneath the photo thumbnails inside `#activity-photos-container`, with Select-all and the count widget omitted because the activity is implicit from the URL. The bulk button starts enabled and is labeled Download photos. One click downloads every photo from the current activity as `strava_media_<activity-id>.zip`, with the status message dropping onto its own row beneath the controls so a long "Saved 12 photos…" never gets clipped.
 
-**On every page**, activities with no photos are skipped silently – no empty folders. The toolbar surfaces a `No photos found` warning when none of the selected activities have any media, and a partial-success `Saved N items, skipped M (reason)` warning when some photo fetches fail while others succeed.
+**On every page**, activities with no photos are skipped silently – no empty folders. The toolbar surfaces a `No photos found` warning when none of the selected activities have any media, and a partial-success `Saved N, skipped M (reason)` warning when some photo fetches fail while others succeed.
 
 Everything else - search, sport filter, date filter, sort, pagination - is Strava's own UI. The extension just hooks into whatever's currently on screen.
 
@@ -69,9 +69,17 @@ Everything else - search, sport filter, date filter, sort, pagination - is Strav
 
 **Max-resolution photos.** The service worker probes the bare (size-stripped) photo URL before falling back to the `-2048xN` variant Strava renders inline, so the resulting zip contains the upload original whenever the CDN serves it.
 
-**EXIF metadata preserved.** For each JPEG, the service worker writes the activity name into `ImageDescription`, the photo's caption back into the file, and (when Strava recorded them) GPS coordinates into the GPS IFD via `piexifjs`. Apple Photos, Lightroom, and any other library tool will pin the photo on a map automatically. Non-JPEG responses pass through untouched.
+**EXIF metadata preserved.** For each JPEG, the service worker writes the photo's caption (or, without one, the activity name) into `ImageDescription`, the capture date, and (when Strava recorded them) GPS coordinates into the GPS IFD via `piexifjs`. Apple Photos, Lightroom, and any other library tool will pin the photo on a map and sort it by when it was taken. The EXIF the file already carries is kept - the camera's orientation, make and settings, and its own capture time and position, which win over Strava's - as far as `piexifjs` can read it: tags newer than EXIF 2.3 are not carried over, and a file whose EXIF it can't parse is saved exactly as it came, without the additions. Text is written as UTF-8, so captions in any script survive. Non-JPEG responses pass through untouched.
 
-**Optional video export.** Tick the toolbar's Include videos checkbox and the run also pulls Strava's HLS streams. The service worker fetches the master `.m3u8`, picks the highest-bandwidth variant, concatenates every `.ts` segment, and bundles the result as `video-NN.ts` inside each activity's folder. Run `ffmpeg -i video-01.ts -c copy video-01.mp4` to remux losslessly to MP4 if you prefer that container.
+**Optional video export.** Tick the toolbar's Include videos checkbox and the run also pulls Strava's HLS streams. The service worker fetches the master `.m3u8`, picks the highest-bandwidth variant, concatenates every `.ts` segment, and bundles the result as `video-NN.ts` inside each activity's folder. Videos are fetched one at a time and can be any size. Run `ffmpeg -i video-01.ts -c copy video-01.mp4` to remux losslessly to MP4 if you prefer that container.
+
+**Picks up where it left off.** Items saved in the last 30 days are skipped on the next run, so a weekly export only fetches what's new; tick **Re-download everything** to ignore that. The history lives in the browser's local extension storage.
+
+**Your own file names.** The extension's options page (click its toolbar icon) takes a template for the path of each file inside the zip - `{activity_id}/{kind}-{index}.{ext}` by default, with `{activity_name}`, `{sport}`, `{date}` and `{date_long}` also available. Two files that would land on the same path both stay: the second gets `-2` before its extension.
+
+**Cancel, and rate limits.** **Cancel** stops a run at once, including a photo or video the service worker is in the middle of fetching, and nothing is saved. When Strava answers a page request with HTTP 429 the run waits for the time Strava asks for and carries on.
+
+**Accessible.** Results and errors are announced to screen readers through a live region (progress once per stage, not once per file), each row's checkbox and button is named after its activity, and the spinner and progress bar respect `prefers-reduced-motion`.
 
 **Localized UI.** 15 locales ship out of the box; missing keys fall back to English. Chrome picks the right one based on the user's browser language - no extension setting required.
 
@@ -127,13 +135,14 @@ The download respects Strava's pagination – only currently visible rows can be
 
 ```bash
 npm run dev         # vite dev server with HMR
-npm run check       # lint + format:check + type-check (CI gate)
+npm run check       # lint + format:check + type-check (CI runs these plus test:unit)
 npm run lint        # eslint .  /  npm run lint:fix to autofix
 npm run format      # prettier --write .  /  format:check for verification only
 npm run type-check  # tsc --noEmit; runs automatically as part of prebuild
 npm run build       # type-check + production build to dist/
 npm run icons       # regenerate icon PNGs from icons/icon.svg
-npm run kofi        # refetch Ko-fi button asset into src/kofi-asset.ts
+npm run i18n        # regenerate src/i18n-messages.ts after changing _locales/en/messages.json
+npm run test:unit   # unit tests under node --test (no build needed)
 npm run promo       # regenerate the Chrome Web Store promo tiles into docs/store/
 npm run package     # builds and zips dist/ into strava-bulk-photo-export.zip for store upload
 ```
@@ -151,40 +160,57 @@ The project layout:
 ├── scripts/
 │   ├── clean.js            # wipes dist/ before each build
 │   ├── build-icons.js      # sharp-based SVG → PNG renderer
-│   ├── build-kofi.js       # fetches kofi6.png and emits src/kofi-asset.ts
-│   └── build-promo.js      # composites Chrome Web Store promo tiles from the icon
+│   ├── build-i18n.js       # _locales/en/messages.json → src/i18n-messages.ts
+│   ├── build-promo.js      # composites Chrome Web Store promo tiles from the icon
+│   ├── release-notes.js    # a version's CHANGELOG.md section, for the GitHub release
+│   └── upload-to-store.js  # optional Chrome Web Store upload, run by release.yml
 ├── src/
 │   ├── content.ts          # mounts the list-mode + single-mode toolbars and per-row controls
-│   ├── background.ts       # MV3 service worker: CDN fetch proxy + EXIF injection + HLS muxer
-│   ├── photo-downloader.ts # photo + video discovery and bulk zip orchestration
-│   ├── i18n.ts             # typed t() helper backed by chrome.i18n
+│   ├── background.ts       # MV3 service worker: CDN fetch proxy, retries, cancelling, HLS download
+│   ├── photo-downloader.ts # bulk run: discovery requests, downloads through the worker, zip, history
+│   ├── discovery.ts        # activity page HTML → the photos and videos attached to it
+│   ├── exif.ts             # EXIF merge for JPEGs (GPS, caption, date)
+│   ├── hls.ts              # .m3u8 playlist parser
+│   ├── transfers.ts        # the worker's store of payloads too large for one message
+│   ├── retry.ts            # Retry-After / backoff timing, abortable sleep
+│   ├── zip.ts              # streaming zip writer (fflate, stored entries)
+│   ├── zip-paths.ts        # filename template → safe, unique zip entry paths
+│   ├── filename-template.ts # the template's placeholders
+│   ├── storage.ts          # saved history (local) and filename template (sync)
+│   ├── dates.ts            # local-day dates for file names
+│   ├── debug.ts            # window.__sbpx_debug logging
+│   ├── options.html / .ts / .css # options page: the filename template
+│   ├── i18n.ts             # typed t() / tn() helpers backed by chrome.i18n
+│   ├── i18n-messages.ts    # generated English fallback (npm run i18n)
 │   ├── types.ts            # shared interfaces (ActivityRow, ProgressEvent, BulkResult, …)
-│   ├── kofi-asset.ts       # generated base64 data URL for the Ko-fi button
+│   ├── kofi.png            # the Ko-fi button, inlined by Vite
 │   └── styles.css          # toolbar + row styling, sbpx-* namespaced, includes dark-mode overrides
 └── tests/
     ├── fixtures/
     │   ├── extension.ts        # Playwright fixture that boots Chromium with the unpacked extension
     │   ├── strava-training.html # mock of /athlete/training (5 activities, mixed indoor + outdoor)
     │   └── strava-activity.html # mock of /activities/<id>, full Strava-style chrome
+    ├── unit/                   # node --test: discovery, EXIF, HLS, zip, transfers, retry, history, messages
     ├── e2e/extension.spec.ts   # behavior tests against both fixtures
     └── screenshots/capture.spec.ts # generates docs/screenshots/* and docs/store/screenshot-*.png
 ```
 
-The repo's version of truth is `package.json.version`. `vite.config.ts` reads it at build time, strips any SemVer prerelease tail (Chrome's manifest format doesn't allow `-beta.1` etc.), and writes the result into `manifest.json.version`. Don't edit `manifest.json.version` by hand. `npm version patch` is the right way to cut a new release.
+The repo's version of truth is `package.json.version`. `vite.config.ts` reads it at build time, strips any SemVer prerelease tail (Chrome's manifest format doesn't allow `-beta.1` etc.), and writes the result into `manifest.json.version`. Don't edit `manifest.json.version` by hand. [CONTRIBUTING.md](CONTRIBUTING.md#releases) has the steps for cutting a release.
 
 ### Localization
 
 User-facing strings live in `_locales/<code>/messages.json`. English (`en`) is the source of truth; the manifest's `default_locale` is `en` so any string missing from another locale falls back to it. The Chrome i18n system picks the right locale automatically based on the user's browser language – no flag, no extension setting.
 
-Code calls strings through a typed `t()` helper in `src/i18n.ts`:
+Code calls strings through typed helpers in `src/i18n.ts`: `t()`, and `tn()` for a message about a count, which picks the `…One` wording where the language has a singular:
 
 ```ts
-import { t } from './i18n.ts';
+import { t, tn } from './i18n.ts';
 btn.textContent = t('downloadSelected');
 setStatus(t('downloadingProgress', [String(completed), String(total)]), 'info', { spinner: true });
+setStatus(tn('savedPhotosSingle', photos), 'ok'); // "Saved 1 photo." / "Saved 3 photos."
 ```
 
-The `MessageKey` union in `src/i18n.ts` is the compile-time check: a typo in a key is a TypeScript error, not a silent runtime empty-string.
+`MessageKey` is derived from `src/i18n-messages.ts`, which `npm run i18n` generates from `_locales/en/messages.json` - so a typo in a key is a TypeScript error, not a silent runtime empty-string, and a unit test fails when the generated file is out of date or a locale is missing a message.
 
 See [`_locales/README.md`](_locales/README.md) for the list of shipped locales and how to add a new one.
 
@@ -193,17 +219,19 @@ Pre-commit hooks are installed via `simple-git-hooks` + `lint-staged` - they're 
 ### Testing
 
 ```bash
+npm run test:unit        # unit tests (tests/unit), straight from the TypeScript sources
 npm run test:install     # one-time: install Playwright's bundled Chromium
-npm run build            # tests run against dist/, so build first
-npm test                 # Playwright E2E suite (tests/e2e/*.spec.ts)
+npm test                 # builds, then runs the Playwright E2E suite (tests/e2e/*.spec.ts)
 npm run test:screenshots # regenerate docs/screenshots/* and docs/store/screenshot-*.png
 ```
 
-The E2E suite is split into two describe blocks: list-page behavior (toolbar mount, per-row injection, multi-select, route-override sanity, bare-URL probe + fallback, photos-only success, "no photos found", videos-on HLS path, mixed-success failures, HLS master 404, and a piexifjs EXIF-injection canary) and single-activity-page behavior (toolbar mounts inside `#activity-photos-container`, bulk button starts enabled, status drops to its own row, empty status collapses, one-click download writes `strava_media_<id>.zip`, dark-mode CSS variables flip on `html.dark`). The screenshot suite generates five cropped images for the README and six full-viewport 1280×800 images for the Chrome Web Store listing.
+The unit tests run under `node --test` - Node 24 strips the TypeScript types itself - and cover the modules that need no browser: media discovery, EXIF, the HLS playlist parser, zip paths and the zip writer, the worker's transfer store, retry timing, the saved history and the message files.
+
+The E2E suite is split into two describe blocks: list-page behavior (toolbar mount, per-row injection, coexistence with Strava Bulk GPX, multi-select, bare-URL probe + fallback, photos-only success, "no photos found", videos-on HLS path, partial failures, EXIF, chunked transfers, Cancel during discovery and during a download, rate-limit retry, saved history, filename templates, the options page, accessibility) and single-activity-page behavior (toolbar mounts inside `#activity-photos-container`, bulk button starts enabled, status drops to its own row, empty status collapses, one-click download writes `strava_media_<id>.zip`, an activity page's own tables are left alone, dark-mode CSS variables flip on `html.dark`). The screenshot suite generates five cropped images for the README and six full-viewport 1280×800 images for the Chrome Web Store listing.
 
 Both suites load the built extension into a real Chromium instance and intercept the matching `strava.com` URL to serve one of the two fixtures in `tests/fixtures/`. The training fixture is a stripped-down activities table; the activity fixture is a fuller replica of `/activities/<id>` with the sidenav, heading, photo strip, weather block, and stats column so screenshots read authentically.
 
-A note on running the tests: the fixture launches Chromium with `headless: false` (a visible window pops up) because Chrome only loads extensions in headful mode - the old headless mode silently ignores `--load-extension`, and Chrome 137+ additionally requires `--disable-features=DisableLoadExtensionCommandLineSwitch` to permit the flag at all. CI wraps the command in `xvfb-run` so Linux runners have a virtual display. On macOS and Windows the visible browser is fine; if you're on a headless Linux dev machine, prefix `npm test` with `xvfb-run --auto-servernum`.
+The tests run headless: the fixture uses Chromium's new headless mode (`channel: 'chromium'`), which loads extensions, so no window opens and no display is needed. Set `PWTEST_HEADED=1` to watch them run.
 
 By default, the tests use Playwright's bundled Chromium – pinned to whatever Playwright version is installed, reproducible across machines. To run against your installed Chrome stable instead (closer to what end users have but less reproducible), set `PWTEST_BROWSER=chrome`:
 

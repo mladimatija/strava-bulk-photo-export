@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Effective date:** 2026-05-14
+**Effective date:** 2026-12-10
 
 This extension is designed so that it cannot, by construction, collect or transmit your data to anyone except Strava itself. Read this page to understand exactly how that works.
 
@@ -11,6 +11,7 @@ When you visit a Strava page that matches one of the content-script patterns (`h
 - Read and modify the DOM of that page (to add download buttons and a toolbar).
 - Make requests to other URLs on `strava.com` and Strava's photo CDN **using your existing logged-in browser session**. The URLs the extension fetches are the same image URLs the page itself already references for display.
 - Save files to your computer via the browser's download mechanism (so the zip of photos lands in your Downloads folder).
+- Keep a small amount of bookkeeping in the browser's extension storage (the `storage` permission; see "What is kept in your browser" below).
 
 That's the entire permission surface. The extension does not request access to your cookies as a permission, your browsing history, your other tabs, or any non-Strava domain.
 
@@ -19,6 +20,13 @@ That's the entire permission surface. The extension does not request access to y
 **Nothing.** This extension has no backend, no analytics, no telemetry, no error reporting service, no remote configuration. Every line of code runs locally in your browser. The only network requests it makes are to `www.strava.com` and Strava's image CDN, and they only happen when you click a download button.
 
 Your Strava session cookie, your activity data, your photos, your selections - none of it leaves your machine. We never see it because there is no "we" on the server side.
+
+## What is kept in your browser
+
+Two things, both in the browser's own extension storage, neither sent to us or to Strava:
+
+- **Which items you've already saved**, so the next run can skip them: for each saved photo or video, Strava's id for it, the id of its activity and the time it was saved. Kept in local extension storage (`chrome.storage.local`) on this device only, dropped after 30 days, ignored when you tick **Re-download everything**, and removed with the extension.
+- **Your filename template**, if you set one on the options page. Kept in `chrome.storage.sync`, which Chrome copies to your other signed-in browsers through your Google account if you have Chrome sync turned on. It is a pattern such as `{date}/{kind}-{index}.{ext}`, not data about your activities.
 
 ## Where your data goes
 
@@ -40,7 +48,7 @@ Strava is the only third party. Their privacy policy applies to those requests: 
 
 ## Open source and verifiable builds
 
-The source code is published at <https://github.com/mladimatija/strava-bulk-photo-export>. The build is deterministic - if you run `npm install && npm run build` from a clean clone at the tagged commit, you should get a byte-identical `dist/` directory to what's in the Chrome Web Store listing. If you find a discrepancy, please file an issue.
+The source code is published at <https://github.com/mladimatija/strava-bulk-photo-export>. The build downloads nothing and is deterministic - if you run `npm ci && npm run build` from a clean clone at the tagged commit, you should get a byte-identical `dist/` directory to what's in the Chrome Web Store listing. Each GitHub release lists the SHA-256 of its zip. If you find a discrepancy, please file an issue.
 
 ## Affiliation disclaimer
 

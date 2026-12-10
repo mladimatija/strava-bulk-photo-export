@@ -2,6 +2,45 @@
 
 All notable changes will be documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are SemVer.
 
+## [Unreleased]
+
+### Added
+
+- **Rate limits are waited out.** Discovery asks Strava for each selected activity's page, and a page answered with HTTP 429 used to count as an activity without photos. A 429 now pauses the run's page requests for Strava's `Retry-After` (else 5 s, 10 s, 20 s), shows "Strava is limiting requests - retrying in N s…" and retries up to three times; **Cancel** ends the wait. An activity still throttled after that is counted as skipped ("Saved 12, skipped 1 (HTTP 429)") rather than passed over. The service worker's CDN retry honours `Retry-After` too.
+- **Screen readers hear the status line.** Results, errors and "Cancelled." go through a visually hidden live region - progress once per stage, not once per file. Each row's checkbox and **Photos** button is named after its activity, and the spinner and progress bar slow down or stop animating under `prefers-reduced-motion`.
+- **A missing activity table is reported in the console.** Everything on My Activities hangs off Strava's markup, and when it changes the toolbar just never appeared. If no activity table is found within ten seconds, a `[Strava Bulk Photo Export]` console warning now says so and points at the issue tracker.
+- **Unit tests.** `npm run test:unit` runs 65 tests under `node --test`, straight from the TypeScript sources: media discovery, EXIF, the HLS playlist parser, zip paths and the zip writer, the worker's transfer store, retry timing, the saved history and the message files (every locale has every message with the same placeholders; the store description fits 132 characters).
+
+### Changed
+
+- **Zips are built with fflate instead of JSZip**, written as files arrive rather than assembled at the end from a second copy of everything. Entries are stored, as before. The content script went from 120 kB to 32 kB.
+- **Status wording.** A run that saved photos and videos reads "Saved - photos: 2, videos: 1 (activities: 1)." and a partial failure "Saved 3, skipped 1 (HTTP 404)", so both are right for any count, in every language.
+- **`content.ts`, `background.ts` and `photo-downloader.ts` are split up**: reading an activity page (`discovery.ts`), EXIF (`exif.ts`), the playlist parser (`hls.ts`), the worker's transfer store (`transfers.ts`), retry timing (`retry.ts`), the zip writer (`zip.ts`) and zip entry paths (`zip-paths.ts`).
+- **The page observer does less work.** A burst of mutations schedules one pass on the next frame, the toolbar's own updates (the status line changes with every file) schedule none, and what a pass writes no longer triggers another. On an activity page without photos the observer stops after 30 seconds.
+- **The English fallback strings are generated** from `_locales/en/messages.json` (`npm run i18n` → `src/i18n-messages.ts`) instead of being kept in step by hand.
+- **The build no longer downloads anything.** The Ko-fi button image was fetched from Ko-fi's CDN on every build and silently replaced by a placeholder when that failed. The same bytes are now committed as `src/kofi.png`; `scripts/build-kofi.js` and `npm run kofi` are gone.
+- **Sourcemaps are back on**, with `@crxjs/vite-plugin` 3, which no longer breaks the content script when they are.
+- **Tests run headless.** The Playwright suite runs Chromium's new headless mode, which loads extensions, so `npm test` opens no windows and CI needs no `xvfb-run`; `PWTEST_HEADED=1` shows the window.
+- **CI installs dependencies twice instead of five times.** Lint, format, type-check and unit tests are steps of one job, and the e2e job does the build it tests. The job names changed (`Check`, `Build and E2E (Playwright)`), which matters if branch protection requires the old ones.
+- **A release tag is verified before anything is published.** `release.yml` refuses a tag that doesn't match `package.json`'s version, has no `CHANGELOG.md` entry, or isn't a commit on `main`, and runs the unit and e2e suites first. A release's description is its `CHANGELOG.md` section and the zip's SHA-256; the release action is pinned to a commit and permissions are per job. With Chrome Web Store API credentials configured, the released zip is also uploaded to the store as a draft.
+- **`PRIVACY.md` says what is kept in the browser**: the saved-items history (local, 30 days) and the filename template (sync storage). Both date from 1.0; the policy hadn't mentioned them.
+
+### Fixed
+
+- **A Strava tab could freeze during discovery.** The fallback scan for an activity's media looped forever when a `[` that closed before a `"media_type"` mention was the nearest one in front of it - `"sizes":[1,2],"media_type":1`, or an unrelated `[edit]` link earlier in the page. It only runs when the primary DOM path finds nothing, which is why it went unnoticed.
+- **Captions and activity names outside Latin-1 were corrupted in EXIF.** "Vožnja do Šestina" was written as "Vo~nja do \`estina": one byte per character, the high half of each code point dropped. Text is now written as UTF-8, with the 1024 limit counted in bytes and cut between characters.
+- **A photo's own EXIF was wiped.** Writing ours replaced the whole block, so a JPEG that arrived with its camera's orientation, make or settings lost them. Ours is now merged into what's there; the camera's capture time and position win over Strava's, the caption wins over a camera's description. Within `piexifjs`'s limits: tags newer than EXIF 2.3 are not carried over, and a file whose EXIF it can't parse is saved as it came, without our additions.
+- **Captions were written HTML-escaped** ("Tom &amp;amp; Jerry").
+- **Videos over 64 MiB could not be downloaded**, and failed with "Too many concurrent large downloads". The worker's limit on held payloads applied to a single one; and since four downloads ran at once, two mid-sized videos failed each other the same way. One payload is now always taken, a run fetches one video at a time, and a full store (another tab's downloads) is waited for by the worker, with the file in hand. A video whose segment fails stops fetching the rest.
+- **Two files with the same path in the zip left one.** With a template that leaves out `{activity_id}` and two activities of the same name - or a `{date}` that is unknown - the later file replaced the earlier, while both were counted as saved and recorded in the history. The second now gets `-2` before its extension.
+- **Zip names were dated in UTC**, so east of Greenwich a zip saved in the morning carried yesterday's date. They use the local calendar day.
+- **Cancel only took effect between items.** The page kept waiting for the photo or video the service worker was fetching, and the worker went on to fetch every remaining segment of a video for a run that was over. Cancel now stops the wait at once and aborts the worker's requests.
+- **An activity page's own tables got checkboxes.** On `/activities/<id>` without photos, any table linking to `/activities/…` - Strava's segment and lap tables - was taken for the activities list.
+- **"Saved 1 photos from 1 activities."** A row's **Photos** button and an activity page now end on "Saved 3 photos." or "Saved 1 photo.", and "Preparing 1 activity…" has its singular too, chosen with `Intl.PluralRules` for the language the messages are in. Czech, Polish and Russian, which have more than two forms, word their plural count-neutrally. The new strings are machine-translated, like the rest.
+- **One activity's saved items could hide another's.** An item Strava lists without an id was known as `p-0`, `p-1`, … in the saved history, the same for every activity.
+- **History writes could overwrite each other.** Two runs finishing moments apart both read the old history, and the second write dropped what the first recorded. Writes now queue, and a stored value of the wrong shape counts as an empty history.
+- **A failed chunked transfer kept its bytes in the worker** for five minutes, counting against the limit for the downloads after it.
+
 ## [1.0.1] - 2026-06-07
 
 ### Fixed

@@ -90,7 +90,7 @@ Use the bug report or feature request template (you'll be prompted on https://gi
 
 1. Fork → create a branch → push.
 2. Open the PR with the PR template filled in.
-3. CI runs `check` + `build` + the E2E and screenshot suites. Green is required for merge.
+3. CI runs `check`, the unit tests, and a build with the E2E suite. Green is required for merge.
 4. Reviews are usually within a few days; I do this on the side.
 5. Squash-merge on landing. Keep your branch's commit history clean if you can - it ends up in the squash message.
 
