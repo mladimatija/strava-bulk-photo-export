@@ -24,3 +24,8 @@ export function withExif(jpeg: Uint8Array, exif: Parameters<typeof piexif.dump>[
 	const out = piexif.insert(piexif.dump(exif), Buffer.from(jpeg).toString('binary'));
 	return new Uint8Array(Buffer.from(out, 'binary'));
 }
+
+/** A text tag as written by `exifText`: UTF-8 bytes, one per char. */
+export function exifString(value: unknown): string {
+	return Buffer.from(String(value), 'binary').toString('utf8');
+}

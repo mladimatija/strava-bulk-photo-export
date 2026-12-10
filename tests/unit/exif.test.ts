@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import piexif from 'piexifjs';
-import { formatExifDate, injectExif, isJpeg } from '../../src/exif.ts';
-import { minimalJpeg, readExif } from './helpers/jpeg.ts';
+import { binaryStringToBytes, exifText, formatExifDate, injectExif, isJpeg } from '../../src/exif.ts';
+import { exifString, minimalJpeg, readExif } from './helpers/jpeg.ts';
 
 void test('GPS, description and dates are written', () => {
 	const out = injectExif(minimalJpeg(), {
@@ -26,6 +26,27 @@ void test('GPS, description and dates are written', () => {
 void test('the activity name stands in for a missing caption', () => {
 	const exif = readExif(injectExif(minimalJpeg(), { caption: '  ', activityName: 'Morning Run' }));
 	assert.equal(exif['0th']![piexif.ImageIFD.ImageDescription], 'Morning Run');
+});
+
+void test('text outside Latin-1 survives the round trip', () => {
+	for (const text of ['Vožnja do Šestina & čaj', '朝のラン 🏃', 'Été à Besançon']) {
+		const exif = readExif(injectExif(minimalJpeg(), { caption: text }));
+		assert.equal(exifString(exif['0th']![piexif.ImageIFD.ImageDescription]), text);
+	}
+});
+
+void test('a long description is cut between characters, within the byte limit', () => {
+	const exif = readExif(injectExif(minimalJpeg(), { caption: 'č'.repeat(2000) }));
+	const raw = String(exif['0th']![piexif.ImageIFD.ImageDescription]);
+	assert.ok(raw.length <= 1024, `${raw.length} bytes`);
+	assert.match(exifString(raw), /^č+\.\.\.$/);
+	assert.equal(exifText('abcdef', 5), 'ab...');
+	assert.equal(exifText('abcde', 5), 'abcde');
+});
+
+void test('a string with a char above 0xff is not a binary string', () => {
+	assert.throws(() => binaryStringToBytes('a\u010d'));
+	assert.deepEqual([...binaryStringToBytes('a\u00ff')], [0x61, 0xff]);
 });
 
 void test('with nothing to write, the bytes come back untouched', () => {

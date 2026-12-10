@@ -53,21 +53,44 @@ export function bytesToBinaryString(bytes: Uint8Array): string {
 }
 
 /**
- * Reverse of {@link bytesToBinaryString}. piexifjs's output is a "binary
- * string" where each char *should* be 0x00-0xff, but in some Chrome SW
- * contexts an occasional code point lands above 0xff (UTF-16 quirk in
- * piexif's internal string concat path). We truncate to the low byte
- * via `& 0xff`, matching Node's `Buffer.from(s, 'binary')` semantics -
- * the original code threw here instead, but every observed high char
- * has had the correct byte value in its low half, so throwing was
- * losing valid EXIF writes to false alarms.
+ * Reverse of {@link bytesToBinaryString}. Every char of a binary string is
+ * 0x00-0xff; one above that means text reached piexifjs without being
+ * encoded first (see {@link exifText}), and taking its low byte would write
+ * a different character into the file. Throws instead, so the caller keeps
+ * the original bytes.
  */
 export function binaryStringToBytes(s: string): Uint8Array<ArrayBuffer> {
 	const out = new Uint8Array(s.length);
 	for (let i = 0; i < s.length; i++) {
-		out[i] = s.charCodeAt(i) & 0xff;
+		const code = s.charCodeAt(i);
+		if (code > 0xff) throw new Error('not a binary string');
+		out[i] = code;
 	}
 	return out;
+}
+
+/** Longest ImageDescription written, in bytes. */
+const MAX_DESCRIPTION_BYTES = 1024;
+
+/**
+ * Text as piexifjs needs it: a binary string of its UTF-8 bytes. piexifjs
+ * writes one byte per char, so passing "Vožnja" as it is would store the low
+ * byte of each code point ("Vo~nja"). EXIF calls the field ASCII, but UTF-8
+ * is what phones write and what Apple Photos, Lightroom and exiftool read.
+ *
+ * Capped at `maxBytes`, cut between characters and ending in "...", so an
+ * unusually long caption (Strava allows 2000 characters) can't produce an
+ * oversized tag that some parsers handle poorly.
+ */
+export function exifText(text: string, maxBytes = MAX_DESCRIPTION_BYTES): string {
+	let bytes = new TextEncoder().encode(text);
+	if (bytes.length > maxBytes) {
+		let cut = maxBytes - 3;
+		// Back off continuation bytes (10xxxxxx) to the start of a character.
+		while (cut > 0 && (bytes[cut]! & 0xc0) === 0x80) cut--;
+		bytes = new Uint8Array([...bytes.subarray(0, cut), 0x2e, 0x2e, 0x2e]);
+	}
+	return bytesToBinaryString(bytes);
 }
 
 /**
@@ -90,9 +113,8 @@ export function formatExifDate(iso: string): string | null {
  * entirely.
  *
  * piexifjs operates on binary strings (one JS char per byte). We translate
- * to/from `Uint8Array` at the seam; the throw inside
- * {@link binaryStringToBytes} catches any piexifjs output with multibyte
- * chars and the surrounding try/catch falls back to the original bytes.
+ * to/from `Uint8Array` at the seam, and text goes in as UTF-8 bytes
+ * ({@link exifText}).
  */
 export function injectExif(jpegBytes: Uint8Array<ArrayBuffer>, m: PhotoMetadata): Uint8Array<ArrayBuffer> {
 	try {
@@ -107,13 +129,7 @@ export function injectExif(jpegBytes: Uint8Array<ArrayBuffer>, m: PhotoMetadata)
 		const activityNameTrimmed = m.activityName?.trim() ?? '';
 		const description = captionTrimmed !== '' ? captionTrimmed : activityNameTrimmed;
 		if (description !== '') {
-			// Cap to ~1 KB so an unusually long Strava caption (the field
-			// allows up to 2000 chars) can't produce an oversized
-			// ImageDescription EXIF tag that some downstream parsers handle
-			// poorly. ASCII captions truncate cleanly at the char boundary;
-			// the value isn't load-bearing for any downstream consumer.
-			zeroth[piexif.ImageIFD.ImageDescription] =
-				description.length > 1024 ? `${description.slice(0, 1021)}...` : description;
+			zeroth[piexif.ImageIFD.ImageDescription] = exifText(description);
 		}
 
 		const exifObj: ExifObject = { '0th': zeroth };
