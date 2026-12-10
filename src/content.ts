@@ -776,6 +776,29 @@ function tick(): void {
 	renderToolbarCounts();
 }
 
+const ISSUES_URL = 'https://github.com/mladimatija/strava-bulk-photo-export/issues';
+
+/** How long after load to wait for Strava's list before noting that it never came. */
+const TABLE_WAIT_MS = 10_000;
+
+/**
+ * Everything on the list page hangs off Strava's markup - a table with
+ * activity links - and when Strava changes it, the toolbar simply never
+ * appears. Say so in the console once, so that "the extension stopped
+ * working" comes with something to report. (A list with no activities has
+ * no table either; the note says as much.) Only for My Activities: an
+ * activity page without photos, or a profile page, has nothing to add
+ * controls to and nothing wrong with it.
+ */
+function warnIfNoTable(): void {
+	if (!location.pathname.startsWith('/athlete/training')) return;
+	if (STATE.toolbar || findActivitiesTable()) return;
+	console.warn(
+		`[Strava Bulk Photo Export] No activity table found on this page, so there is nothing to add photo controls to. ` +
+			`If your activities are listed and the toolbar is missing, Strava's page has probably changed - please report it at ${ISSUES_URL}`,
+	);
+}
+
 /** On an activity page, stop looking for photos this long after load. */
 const GIVE_UP_MS = 30_000;
 
@@ -783,6 +806,7 @@ function start(): void {
 	// Initial mount: paint the toolbar + per-row controls before the user
 	// gets a chance to interact.
 	tick();
+	window.setTimeout(warnIfNoTable, TABLE_WAIT_MS);
 
 	// Strava's React reflows the table on every search / sort / pagination.
 	// A single observer on the body handles all of it; the injection helpers
