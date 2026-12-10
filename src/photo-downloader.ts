@@ -19,7 +19,7 @@ import { dbg, stashLastMedia, stashLastResponse } from './debug.ts';
 import { parseActivityMedia, urlCandidates } from './discovery.ts';
 import { sleep } from './retry.ts';
 import { loadFilenameTemplate, loadSavedMediaIds, markMediaIdsSaved } from './storage.ts';
-import { applyFilenameTemplate, sanitizeFilename } from './zip-paths.ts';
+import { applyFilenameTemplate, sanitizeFilename, uniquePath } from './zip-paths.ts';
 import type { ActivityRow, BulkResult, DownloadOptions, MediaRef } from './types.ts';
 
 /**
@@ -330,6 +330,8 @@ export async function downloadBulkPhotos(
 	// O(1) instead of O(activities). Matters for runs in the 50-activity /
 	// 200-photo range where a `find` per item would be 10k comparisons.
 	const activityById = new Map(activities.map((a) => [a.id, a] as const));
+	// Paths already in the zip, so no file replaces another (see uniquePath).
+	const usedPaths = new Set<string>();
 	let completed = 0;
 	let photoCount = 0;
 	let videoCount = 0;
@@ -370,7 +372,10 @@ export async function downloadBulkPhotos(
 									},
 									signal,
 								);
-					zip.file(sanitizeFilename(applyFilenameTemplate(filenameTemplate, item, activity)), blob);
+					// No `await` between choosing the path and adding the file, so two
+					// workers can't pick the same one.
+					const path = uniquePath(sanitizeFilename(applyFilenameTemplate(filenameTemplate, item, activity)), usedPaths);
+					zip.file(path, blob);
 					succeededItems.push({ mediaId: item.mediaId, activityId: item.activityId });
 					if (item.mediaType === 'video') videoCount++;
 					else photoCount++;

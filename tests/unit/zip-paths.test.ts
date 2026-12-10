@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DEFAULT_FILENAME_TEMPLATE, renderFilenameTemplate } from '../../src/filename-template.ts';
-import { applyFilenameTemplate, sanitizeFilename } from '../../src/zip-paths.ts';
+import { applyFilenameTemplate, sanitizeFilename, uniquePath } from '../../src/zip-paths.ts';
 import type { ActivityRow, MediaRef } from '../../src/types.ts';
 
 const ACTIVITY: ActivityRow = { id: '123', name: '12/5: long run?', sport_type: 'Run' };
@@ -52,4 +52,35 @@ void test('empty, . and .. segments are dropped from a path', () => {
 	assert.equal(sanitizeFilename('/../a/./b//c.jpg'), 'a/b/c.jpg');
 	assert.equal(sanitizeFilename('a<b>:c.jpg'), 'a_b__c.jpg');
 	assert.equal(sanitizeFilename('../..'), 'file');
+});
+
+void test('a path that is taken gets a number before its extension', () => {
+	const used = new Set<string>();
+	assert.equal(uniquePath('Morning Run/photo-01.jpg', used), 'Morning Run/photo-01.jpg');
+	assert.equal(uniquePath('Morning Run/photo-01.jpg', used), 'Morning Run/photo-01-2.jpg');
+	assert.equal(uniquePath('Morning Run/photo-01.jpg', used), 'Morning Run/photo-01-3.jpg');
+	// Case-insensitive file systems would merge these two.
+	assert.equal(uniquePath('morning run/PHOTO-01.JPG', used), 'morning run/PHOTO-01-4.JPG');
+	// The numbered name may itself be taken.
+	assert.equal(uniquePath('Morning Run/photo-01-2.jpg', used), 'Morning Run/photo-01-2-2.jpg');
+});
+
+void test('the number goes at the end when there is no extension', () => {
+	const used = new Set(['a.b/file', 'dir/.hidden']);
+	assert.equal(uniquePath('a.b/file', used), 'a.b/file-2');
+	assert.equal(uniquePath('dir/.hidden', used), 'dir/.hidden-2');
+});
+
+void test('two activities with the same name keep all their files', () => {
+	const used = new Set<string>();
+	const second: ActivityRow = { ...ACTIVITY, id: '456' };
+	const paths = [ACTIVITY, second].map((activity) =>
+		uniquePath(
+			sanitizeFilename(
+				applyFilenameTemplate('{activity_name}/{kind}-{index}.{ext}', { ...ITEM, activityId: activity.id }, activity),
+			),
+			used,
+		),
+	);
+	assert.deepEqual(paths, ['12_5_ long run_/photo-03.jpg', '12_5_ long run_/photo-03-2.jpg']);
 });

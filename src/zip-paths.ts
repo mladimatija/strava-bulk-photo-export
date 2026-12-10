@@ -45,3 +45,26 @@ export function applyFilenameTemplate(template: string, item: MediaRef, activity
 	const rendered = renderFilenameTemplate(template, ctx).trim();
 	return rendered !== '' ? rendered : item.suggestedFilename;
 }
+
+/**
+ * `path`, or `path` with `-2`, `-3`, … before its extension if an earlier
+ * file of this zip already took it - and records the result in `used`.
+ *
+ * A zip keeps one file per path, so two items rendering to the same path
+ * (a template without `{activity_id}` and two activities of the same name,
+ * or a `{date}` that is unknown for both) would leave only the second. Names
+ * are compared without case: the zip is unpacked onto file systems that
+ * don't tell `IMG.jpg` from `img.jpg`.
+ */
+export function uniquePath(path: string, used: Set<string>): string {
+	const slash = path.lastIndexOf('/');
+	const dot = path.lastIndexOf('.');
+	// A dot that starts the file name (".hidden") isn't an extension.
+	const stemEnd = dot > slash + 1 ? dot : path.length;
+	let candidate = path;
+	for (let n = 2; used.has(candidate.toLowerCase()); n++) {
+		candidate = `${path.slice(0, stemEnd)}-${n}${path.slice(stemEnd)}`;
+	}
+	used.add(candidate.toLowerCase());
+	return candidate;
+}
