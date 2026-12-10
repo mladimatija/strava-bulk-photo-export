@@ -858,9 +858,17 @@ function start(): void {
 	// now, none will: stop watching. A mounted toolbar keeps the observer,
 	// which puts it back should Strava's re-rendering drop it.
 	if (parseSingleActivityFromPage()) {
-		window.setTimeout(() => {
-			if (!STATE.toolbar) obs.disconnect();
-		}, GIVE_UP_MS);
+		const giveUp = (): void => {
+			if (STATE.toolbar) return;
+			// A tab that has been in the background hasn't had its turn: no
+			// frame was drawn, so no tick has run. Count from when it's shown.
+			if (document.hidden) {
+				document.addEventListener('visibilitychange', () => window.setTimeout(giveUp, GIVE_UP_MS), { once: true });
+				return;
+			}
+			obs.disconnect();
+		};
+		window.setTimeout(giveUp, GIVE_UP_MS);
 	}
 }
 
